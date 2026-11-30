@@ -87,7 +87,10 @@ def add_trade(client, *, symbol="XAUUSD", profit="77.00", notes="按计划突破
 
 def test_health_home_and_admin_seed(client, app):
     assert client.get("/healthz").json == {"status": "ok"}
-    assert client.get("/").status_code == 200
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "站长" not in home.get_data(as_text=True)
+    assert client.get("/traders/admin").status_code == 404
     with app.app_context():
         admin = db.session.query(User).filter_by(username="admin").one()
         assert admin.is_admin
@@ -147,6 +150,7 @@ def test_leaderboard_orders_by_net_profit(client):
     add_trade(client, symbol="GBPUSD", profit="100")
     board = client.get("/leaderboard").get_data(as_text=True)
     assert board.index("Bob") < board.index("Alice")
+    assert "站长" not in board
 
 
 def test_csv_import_is_owned_by_current_user(client, app):

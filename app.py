@@ -161,7 +161,11 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/")
     def index():
         trades = db.session.scalars(
-            select(Trade).order_by(Trade.open_time.desc()).limit(20)
+            select(Trade)
+            .join(User)
+            .where(User.is_admin.is_(False))
+            .order_by(Trade.open_time.desc())
+            .limit(20)
         ).all()
         return render_template(
             "index.html",
@@ -231,7 +235,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/traders/<username>")
     def profile(username: str):
         user = db.session.scalar(
-            select(User).where(User.username == _normalize_username(username))
+            select(User).where(
+                User.username == _normalize_username(username),
+                User.is_admin.is_(False),
+            )
         )
         if user is None:
             abort(404)
@@ -278,7 +285,10 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.get("/trades/<int:trade_id>")
     def trade_detail(trade_id: int):
-        return render_template("trade_detail.html", trade=db.get_or_404(Trade, trade_id))
+        trade = db.get_or_404(Trade, trade_id)
+        if trade.user.is_admin:
+            abort(404)
+        return render_template("trade_detail.html", trade=trade)
 
     @app.route("/trades/<int:trade_id>/edit", methods=["GET", "POST"])
     @user_required
@@ -328,7 +338,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/screenshots/<int:trade_id>")
     def screenshot(trade_id: int):
         trade = db.get_or_404(Trade, trade_id)
-        if not trade.screenshot_data or not trade.screenshot_mime:
+        if trade.user.is_admin or not trade.screenshot_data or not trade.screenshot_mime:
             abort(404)
         return send_file(
             io.BytesIO(trade.screenshot_data),
@@ -461,6 +471,7 @@ def _ranked_users(limit: int | None = None) -> list[dict]:
     statement = (
         select(User, trade_count, net_profit)
         .outerjoin(Trade, Trade.user_id == User.id)
+        .where(User.is_admin.is_(False))
         .group_by(User.id)
         .order_by(desc(net_profit), desc(trade_count), User.created_at.asc())
     )
@@ -480,9 +491,26 @@ def _ranked_users(limit: int | None = None) -> list[dict]:
 
 def _community_stats() -> dict:
     return {
-        "users": db.session.scalar(select(func.count(User.id))) or 0,
-        "trades": db.session.scalar(select(func.count(Trade.id))) or 0,
-        "total_net": Decimal(db.session.scalar(select(_net_expression())) or 0),
+        "users": db.session.scalar(
+            select(func.count(User.id)).where(User.is_admin.is_(False))
+        )
+        or 0,
+        "trades": db.session.scalar(
+            select(func.count(Trade.id))
+            .select_from(Trade)
+            .join(User)
+            .where(User.is_admin.is_(False))
+        )
+        or 0,
+        "total_net": Decimal(
+            db.session.scalar(
+                select(_net_expression())
+                .select_from(Trade)
+                .join(User)
+                .where(User.is_admin.is_(False))
+            )
+            or 0
+        ),
     }
 
 
