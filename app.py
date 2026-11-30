@@ -10,11 +10,13 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import (
     Flask,
     abort,
     flash,
+    g,
     redirect,
     render_template,
     request,
@@ -24,19 +26,55 @@ from flask import (
     url_for,
 )
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import DateTime, LargeBinary, Numeric, String, Text, func, select
-from sqlalchemy.orm import Mapped, mapped_column
-from werkzeug.security import check_password_hash
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    desc,
+    func,
+    inspect,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from werkzeug.security import check_password_hash, generate_password_hash
 
 
 db = SQLAlchemy()
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{2,24}$")
+
+
+class User(db.Model):
+    __tablename__ = "app_user"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(40), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    trades: Mapped[list["Trade"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Trade(db.Model):
+    __tablename__ = "trade"
+
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("app_user.id"), nullable=False, index=True
+    )
     open_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     close_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
@@ -55,6 +93,7 @@ class Trade(db.Model):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+    user: Mapped[User] = relationship(back_populates="trades")
 
     @property
     def net_profit(self) -> Decimal:
@@ -84,9 +123,16 @@ def create_app(test_config: dict | None = None) -> Flask:
     db.init_app(app)
 
     @app.before_request
-    def protect_forms():
+    def prepare_request():
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_urlsafe(32)
+        g.user = None
+        user_id = session.get("user_id")
+        if user_id:
+            g.user = db.session.get(User, user_id)
+            if g.user is None:
+                session.clear()
+                session["csrf_token"] = secrets.token_urlsafe(32)
         if request.method == "POST":
             token = request.form.get("csrf_token", "")
             if not hmac.compare_digest(token, session.get("csrf_token", "")):
@@ -94,16 +140,19 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.context_processor
     def inject_template_values():
-        return {"csrf_token": session.get("csrf_token", ""), "is_admin": bool(session.get("admin"))}
+        return {
+            "csrf_token": session.get("csrf_token", ""),
+            "current_user": g.get("user"),
+        }
 
     @app.template_filter("money")
     def money(value):
         return f"{Decimal(value or 0):,.2f}"
 
-    def admin_required(view):
+    def user_required(view):
         @wraps(view)
         def wrapped(*args, **kwargs):
-            if not session.get("admin"):
+            if g.user is None:
                 return redirect(url_for("login", next=request.path))
             return view(*args, **kwargs)
 
@@ -111,55 +160,110 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.get("/")
     def index():
-        trades = db.session.scalars(select(Trade).order_by(Trade.open_time.desc())).all()
-        total_net = sum((trade.net_profit for trade in trades), Decimal("0"))
-        wins = sum(1 for trade in trades if trade.net_profit > 0)
-        losses = sum(1 for trade in trades if trade.net_profit < 0)
-        win_rate = (wins / len(trades) * 100) if trades else 0
+        trades = db.session.scalars(
+            select(Trade).order_by(Trade.open_time.desc()).limit(20)
+        ).all()
         return render_template(
             "index.html",
             trades=trades,
-            total_net=total_net,
-            wins=wins,
-            losses=losses,
-            win_rate=win_rate,
+            leaderboard=_ranked_users(limit=10),
+            community=_community_stats(),
         )
+
+    @app.route("/register", methods=["GET", "POST"])
+    def register():
+        if g.user is not None:
+            return redirect(url_for("dashboard"))
+        if request.method == "POST":
+            username = _normalize_username(request.form.get("username", ""))
+            display_name = request.form.get("display_name", "").strip()
+            password = request.form.get("password", "")
+            confirmation = request.form.get("password_confirmation", "")
+            error = _validate_registration(username, display_name, password, confirmation)
+            if error:
+                flash(error, "error")
+                return render_template("register.html"), 400
+            if db.session.scalar(select(User).where(User.username == username)):
+                flash("这个用户名已经被使用。", "error")
+                return render_template("register.html"), 400
+            user = User(
+                username=username,
+                display_name=display_name[:40],
+                password_hash=generate_password_hash(password),
+            )
+            db.session.add(user)
+            db.session.commit()
+            session.clear()
+            session["user_id"] = user.id
+            session["csrf_token"] = secrets.token_urlsafe(32)
+            flash("账号创建成功，欢迎加入交易记录社区。", "success")
+            return redirect(url_for("dashboard"))
+        return render_template("register.html")
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
+        if g.user is not None:
+            return redirect(url_for("dashboard"))
         if request.method == "POST":
-            supplied = request.form.get("password", "")
-            stored_hash = os.getenv("ADMIN_PASSWORD_HASH", "")
-            stored_plain = os.getenv("ADMIN_PASSWORD", "")
-            valid = False
-            if stored_hash:
-                valid = check_password_hash(stored_hash, supplied)
-            elif stored_plain:
-                valid = hmac.compare_digest(stored_plain, supplied)
-            if valid:
+            username = _normalize_username(request.form.get("username", ""))
+            password = request.form.get("password", "")
+            user = db.session.scalar(select(User).where(User.username == username))
+            if user and check_password_hash(user.password_hash, password):
                 session.clear()
-                session["admin"] = True
+                session["user_id"] = user.id
                 session["csrf_token"] = secrets.token_urlsafe(32)
-                return redirect(url_for("admin"))
-            flash("密码不正确，或尚未在服务器中配置管理员密码。", "error")
-        return render_template("login.html")
+                destination = request.form.get("next", "")
+                return redirect(
+                    destination if _is_safe_next(destination) else url_for("dashboard")
+                )
+            flash("用户名或密码不正确。", "error")
+        return render_template("login.html", next_url=request.args.get("next", ""))
 
     @app.post("/logout")
     def logout():
         session.clear()
         return redirect(url_for("index"))
 
-    @app.get("/admin")
-    @admin_required
-    def admin():
-        trades = db.session.scalars(select(Trade).order_by(Trade.open_time.desc())).all()
-        return render_template("admin.html", trades=trades)
+    @app.get("/leaderboard")
+    def leaderboard():
+        return render_template("leaderboard.html", leaderboard=_ranked_users())
 
-    @app.route("/admin/trades/new", methods=["GET", "POST"])
-    @admin_required
+    @app.get("/traders/<username>")
+    def profile(username: str):
+        user = db.session.scalar(
+            select(User).where(User.username == _normalize_username(username))
+        )
+        if user is None:
+            abort(404)
+        trades = db.session.scalars(
+            select(Trade)
+            .where(Trade.user_id == user.id)
+            .order_by(Trade.open_time.desc())
+        ).all()
+        return render_template(
+            "profile.html", profile_user=user, trades=trades, stats=_trade_stats(trades)
+        )
+
+    @app.get("/dashboard")
+    @user_required
+    def dashboard():
+        trades = db.session.scalars(
+            select(Trade)
+            .where(Trade.user_id == g.user.id)
+            .order_by(Trade.open_time.desc())
+        ).all()
+        return render_template("dashboard.html", trades=trades, stats=_trade_stats(trades))
+
+    @app.get("/admin")
+    @user_required
+    def admin():
+        return redirect(url_for("dashboard"))
+
+    @app.route("/trades/new", methods=["GET", "POST"])
+    @user_required
     def new_trade():
         if request.method == "POST":
-            trade = Trade()
+            trade = Trade(user_id=g.user.id)
             try:
                 _populate_trade(trade, request.form, request.files.get("screenshot"))
                 db.session.add(trade)
@@ -168,14 +272,18 @@ def create_app(test_config: dict | None = None) -> Flask:
                 db.session.rollback()
                 flash(str(exc), "error")
                 return render_template("trade_form.html", trade=None), 400
-            flash("交易记录已保存。", "success")
-            return redirect(url_for("admin"))
+            flash("交易和复盘日志已保存。", "success")
+            return redirect(url_for("dashboard"))
         return render_template("trade_form.html", trade=None)
 
-    @app.route("/admin/trades/<int:trade_id>/edit", methods=["GET", "POST"])
-    @admin_required
+    @app.get("/trades/<int:trade_id>")
+    def trade_detail(trade_id: int):
+        return render_template("trade_detail.html", trade=db.get_or_404(Trade, trade_id))
+
+    @app.route("/trades/<int:trade_id>/edit", methods=["GET", "POST"])
+    @user_required
     def edit_trade(trade_id: int):
-        trade = db.get_or_404(Trade, trade_id)
+        trade = _owned_trade_or_404(trade_id, g.user.id)
         if request.method == "POST":
             try:
                 _populate_trade(trade, request.form, request.files.get("screenshot"))
@@ -184,21 +292,21 @@ def create_app(test_config: dict | None = None) -> Flask:
                 db.session.rollback()
                 flash(str(exc), "error")
                 return render_template("trade_form.html", trade=trade), 400
-            flash("交易记录已更新。", "success")
-            return redirect(url_for("admin"))
+            flash("交易和复盘日志已更新。", "success")
+            return redirect(url_for("dashboard"))
         return render_template("trade_form.html", trade=trade)
 
-    @app.post("/admin/trades/<int:trade_id>/delete")
-    @admin_required
+    @app.post("/trades/<int:trade_id>/delete")
+    @user_required
     def delete_trade(trade_id: int):
-        trade = db.get_or_404(Trade, trade_id)
+        trade = _owned_trade_or_404(trade_id, g.user.id)
         db.session.delete(trade)
         db.session.commit()
         flash("交易记录已删除。", "success")
-        return redirect(url_for("admin"))
+        return redirect(url_for("dashboard"))
 
-    @app.route("/admin/import", methods=["GET", "POST"])
-    @admin_required
+    @app.route("/import", methods=["GET", "POST"])
+    @user_required
     def import_csv():
         if request.method == "POST":
             uploaded = request.files.get("csv_file")
@@ -207,14 +315,14 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return render_template("import.html"), 400
             try:
                 rows = _read_csv(uploaded.read())
-                trades, skipped = _trades_from_rows(rows)
+                trades, skipped = _trades_from_rows(rows, user_id=g.user.id)
             except ValueError as exc:
                 flash(str(exc), "error")
                 return render_template("import.html"), 400
             db.session.add_all(trades)
             db.session.commit()
             flash(f"已导入 {len(trades)} 条记录；跳过 {skipped} 条无效记录。", "success")
-            return redirect(url_for("admin"))
+            return redirect(url_for("dashboard"))
         return render_template("import.html")
 
     @app.get("/screenshots/<int:trade_id>")
@@ -235,22 +343,155 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.get("/healthz")
     def healthz():
+        db.session.execute(select(func.count(User.id))).scalar_one()
         db.session.execute(select(func.count(Trade.id))).scalar_one()
         return {"status": "ok"}
 
     with app.app_context():
         db.create_all()
+        _ensure_schema_and_admin()
 
     return app
+
+
+def _ensure_schema_and_admin() -> None:
+    """Upgrade the original single-user schema without deleting existing data."""
+    columns = {column["name"] for column in inspect(db.engine).get_columns("trade")}
+    if "user_id" not in columns:
+        db.session.execute(
+            text("ALTER TABLE trade ADD COLUMN user_id INTEGER REFERENCES app_user(id)")
+        )
+        db.session.commit()
+    db.session.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_trade_user_id ON trade (user_id)")
+    )
+    db.session.commit()
+
+    admin = db.session.scalar(select(User).where(User.username == "admin"))
+    stored_hash = os.getenv("ADMIN_PASSWORD_HASH", "")
+    stored_plain = os.getenv("ADMIN_PASSWORD", "")
+    if stored_hash:
+        admin_password_hash = stored_hash
+    elif stored_plain:
+        admin_password_hash = generate_password_hash(stored_plain)
+    else:
+        admin_password_hash = generate_password_hash(secrets.token_urlsafe(32))
+
+    if admin is None:
+        admin = User(
+            username="admin",
+            display_name="站长",
+            password_hash=admin_password_hash,
+            is_admin=True,
+        )
+        db.session.add(admin)
+        db.session.flush()
+    else:
+        admin.is_admin = True
+        if stored_hash or stored_plain:
+            admin.password_hash = admin_password_hash
+
+    db.session.execute(
+        update(Trade).where(Trade.user_id.is_(None)).values(user_id=admin.id)
+    )
+    db.session.commit()
+
+
+def _normalize_username(value: str) -> str:
+    return (value or "").strip().casefold()
+
+
+def _validate_registration(
+    username: str, display_name: str, password: str, confirmation: str
+) -> str | None:
+    if username == "admin":
+        return "这个用户名不可注册。"
+    if not USERNAME_PATTERN.fullmatch(username):
+        return "用户名需为 2–24 位中文、字母、数字或下划线。"
+    if not 2 <= len(display_name) <= 40:
+        return "显示名称需为 2–40 个字符。"
+    if len(password) < 8:
+        return "密码至少需要 8 个字符。"
+    if password != confirmation:
+        return "两次输入的密码不一致。"
+    return None
+
+
+def _is_safe_next(value: str) -> bool:
+    if not value:
+        return False
+    parsed = urlsplit(value)
+    return not parsed.scheme and not parsed.netloc and value.startswith("/")
+
+
+def _owned_trade_or_404(trade_id: int, user_id: int) -> Trade:
+    trade = db.get_or_404(Trade, trade_id)
+    if trade.user_id != user_id:
+        abort(404)
+    return trade
+
+
+def _trade_stats(trades: list[Trade]) -> dict:
+    total_net = sum((trade.net_profit for trade in trades), Decimal("0"))
+    wins = sum(1 for trade in trades if trade.net_profit > 0)
+    losses = sum(1 for trade in trades if trade.net_profit < 0)
+    return {
+        "total_net": total_net,
+        "wins": wins,
+        "losses": losses,
+        "count": len(trades),
+        "win_rate": (wins / len(trades) * 100) if trades else 0,
+    }
+
+
+def _net_expression():
+    return func.coalesce(
+        func.sum(
+            func.coalesce(Trade.profit, 0)
+            + func.coalesce(Trade.commission, 0)
+            + func.coalesce(Trade.swap, 0)
+        ),
+        0,
+    )
+
+
+def _ranked_users(limit: int | None = None) -> list[dict]:
+    net_profit = _net_expression().label("net_profit")
+    trade_count = func.count(Trade.id).label("trade_count")
+    statement = (
+        select(User, trade_count, net_profit)
+        .outerjoin(Trade, Trade.user_id == User.id)
+        .group_by(User.id)
+        .order_by(desc(net_profit), desc(trade_count), User.created_at.asc())
+    )
+    if limit:
+        statement = statement.limit(limit)
+    rows = db.session.execute(statement).all()
+    return [
+        {
+            "rank": index,
+            "user": row[0],
+            "trade_count": row[1],
+            "net_profit": Decimal(row[2] or 0),
+        }
+        for index, row in enumerate(rows, start=1)
+    ]
+
+
+def _community_stats() -> dict:
+    return {
+        "users": db.session.scalar(select(func.count(User.id))) or 0,
+        "trades": db.session.scalar(select(func.count(Trade.id))) or 0,
+        "total_net": Decimal(db.session.scalar(select(_net_expression())) or 0),
+    }
 
 
 def _populate_trade(trade: Trade, form, screenshot) -> None:
     symbol = form.get("symbol", "").strip().upper()
     if not symbol:
         raise ValueError("交易品种不能为空。")
-    side = _normalize_side(form.get("side", ""))
     trade.symbol = symbol[:32]
-    trade.side = side
+    trade.side = _normalize_side(form.get("side", ""))
     trade.open_time = _parse_datetime(form.get("open_time", ""), required=True)
     trade.close_time = _parse_datetime(form.get("close_time", ""), required=False)
     trade.volume = _parse_decimal(form.get("volume", "0"), "手数")
@@ -259,7 +500,7 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
     trade.profit = _parse_decimal(form.get("profit", "0"), "交易盈亏")
     trade.commission = _parse_decimal(form.get("commission", "0"), "手续费")
     trade.swap = _parse_decimal(form.get("swap", "0"), "库存费")
-    trade.notes = form.get("notes", "").strip()[:5000]
+    trade.notes = form.get("notes", "").strip()[:10000]
     trade.source = trade.source or "manual"
 
     if screenshot and screenshot.filename:
@@ -325,20 +566,20 @@ def _normalize_side(value: str) -> str:
 def _read_csv(data: bytes) -> list[dict[str, str]]:
     if not data:
         raise ValueError("CSV 文件为空。")
-    text = None
+    decoded = None
     for encoding in ("utf-8-sig", "gb18030", "utf-16"):
         try:
-            text = data.decode(encoding)
+            decoded = data.decode(encoding)
             break
         except UnicodeDecodeError:
             continue
-    if text is None:
+    if decoded is None:
         raise ValueError("无法识别 CSV 编码，请另存为 UTF-8 后重试。")
     try:
-        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+        dialect = csv.Sniffer().sniff(decoded[:4096], delimiters=",;\t")
     except csv.Error:
         dialect = csv.excel
-    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    reader = csv.DictReader(io.StringIO(decoded), dialect=dialect)
     if not reader.fieldnames:
         raise ValueError("CSV 缺少表头。")
     return [dict(row) for row in reader if any((value or "").strip() for value in row.values())]
@@ -359,11 +600,13 @@ ALIASES = {
     "profit": {"profit", "pnl", "pl", "grossprofit", "盈亏", "利润"},
     "commission": {"commission", "fee", "fees", "手续费", "佣金"},
     "swap": {"swap", "storage", "库存费", "隔夜利息"},
-    "notes": {"comment", "comments", "notes", "备注", "注释"},
+    "notes": {"comment", "comments", "notes", "备注", "注释", "日志", "复盘"},
 }
 
 
-def _trades_from_rows(rows: list[dict[str, str]]) -> tuple[list[Trade], int]:
+def _trades_from_rows(
+    rows: list[dict[str, str]], *, user_id: int
+) -> tuple[list[Trade], int]:
     if not rows:
         raise ValueError("CSV 中没有可导入的数据。")
     header_map = {_header_key(key): key for key in rows[0].keys() if key}
@@ -382,7 +625,11 @@ def _trades_from_rows(rows: list[dict[str, str]]) -> tuple[list[Trade], int]:
     skipped = 0
     for row in rows:
         try:
-            get = lambda name, default="": row.get(columns[name], default) if columns[name] else default
+            get = (
+                lambda name, default="": row.get(columns[name], default)
+                if columns[name]
+                else default
+            )
             open_time_value = get("open_time")
             open_time = (
                 _parse_datetime(open_time_value, required=False)
@@ -390,6 +637,7 @@ def _trades_from_rows(rows: list[dict[str, str]]) -> tuple[list[Trade], int]:
                 else datetime.now(timezone.utc)
             )
             trade = Trade(
+                user_id=user_id,
                 open_time=open_time,
                 close_time=_parse_datetime(get("close_time"), required=False),
                 symbol=(get("symbol") or "").strip().upper()[:32],
@@ -400,7 +648,7 @@ def _trades_from_rows(rows: list[dict[str, str]]) -> tuple[list[Trade], int]:
                 profit=_parse_decimal(get("profit", "0"), "盈亏"),
                 commission=_parse_decimal(get("commission", "0"), "手续费"),
                 swap=_parse_decimal(get("swap", "0"), "库存费"),
-                notes=(get("notes") or "").strip()[:5000],
+                notes=(get("notes") or "").strip()[:10000],
                 source="mt5_csv",
             )
             if not trade.symbol:
@@ -414,4 +662,6 @@ def _trades_from_rows(rows: list[dict[str, str]]) -> tuple[list[Trade], int]:
 
 
 if __name__ == "__main__":
-    create_app().run(host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=True)
+    create_app().run(
+        host="0.0.0.0", port=int(os.getenv("PORT", "5000")), debug=True
+    )

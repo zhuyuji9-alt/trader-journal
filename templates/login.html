@@ -1,14 +1,17 @@
 {% extends "base.html" %}
-{% block title %}管理员登录 · 交易员成长档案{% endblock %}
+{% block title %}登录 · 交易者公开日志{% endblock %}
 {% block content %}
 <section class="auth-card">
-  <p class="eyebrow">ADMIN ACCESS</p>
-  <h1>管理员登录</h1>
-  <p>只有管理员可以新增交易、导入 MT5 报表和上传截图。</p>
+  <p class="eyebrow">WELCOME BACK</p>
+  <h1>登录交易档案</h1>
+  <p>继续记录你的交易、盈亏和每一次复盘。</p>
   <form method="post" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>管理密码<input type="password" name="password" required autocomplete="current-password"></label>
+    <input type="hidden" name="next" value="{{ next_url or '' }}">
+    <label>用户名<input name="username" required maxlength="24" autocomplete="username" autofocus></label>
+    <label>密码<input type="password" name="password" required autocomplete="current-password"></label>
     <button class="primary-button" type="submit">登录</button>
   </form>
+  <p class="auth-switch">还没有账号？<a href="{{ url_for('register') }}">免费注册</a></p>
 </section>
 {% endblock %}

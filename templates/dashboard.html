@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}我的交易 · 交易者公开日志{% endblock %}
+{% block content %}
+<section class="admin-header">
+  <div>
+    <p class="eyebrow">MY TRADING DESK</p>
+    <h1>{{ current_user.display_name }}的交易台</h1>
+    <p>@{{ current_user.username }} · 所有数据和截图持久保存在数据库中</p>
+  </div>
+  <div class="button-row">
+    <a class="secondary-button" href="{{ url_for('import_csv') }}">导入 MT5 CSV</a>
+    <a class="primary-button" href="{{ url_for('new_trade') }}">＋ 新增交易</a>
+  </div>
+</section>
+
+<section class="stats-grid">
+  <article class="stat-card accent"><span>累计净盈亏</span><strong class="{{ 'positive' if stats.total_net >= 0 else 'negative' }}">{{ '+' if stats.total_net > 0 else '' }}{{ stats.total_net|money }}</strong></article>
+  <article class="stat-card"><span>交易笔数</span><strong>{{ stats.count }}</strong></article>
+  <article class="stat-card"><span>胜率</span><strong>{{ '%.1f'|format(stats.win_rate) }}%</strong></article>
+  <article class="stat-card"><span>盈利 / 亏损</span><strong>{{ stats.wins }} / {{ stats.losses }}</strong></article>
+</section>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>时间</th><th>品种</th><th>方向</th><th>净盈亏</th><th>日志</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for trade in trades %}
+      <tr>
+        <td>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td>{{ trade.symbol }}</td><td>{{ trade.side }}</td>
+        <td class="{{ 'positive' if trade.net_profit >= 0 else 'negative' }}">{{ trade.net_profit|money }}</td>
+        <td><a class="text-link" href="{{ url_for('trade_detail', trade_id=trade.id) }}">{{ '查看复盘' if trade.notes else '补写日志' }}</a></td>
+        <td class="actions">
+          <a href="{{ url_for('edit_trade', trade_id=trade.id) }}">编辑</a>
+          <form method="post" action="{{ url_for('delete_trade', trade_id=trade.id) }}" onsubmit="return confirm('确定删除这条交易记录？')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">删除</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">还没有记录，先添加第一笔交易吧。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

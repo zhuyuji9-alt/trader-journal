@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ trade.symbol }} 交易日志 · {{ trade.user.display_name }}{% endblock %}
+{% block content %}
+<section class="trade-detail-header">
+  <div>
+    <p class="eyebrow">TRADE JOURNAL #{{ trade.id }}</p>
+    <h1>{{ trade.symbol }} <span class="badge {{ trade.side|lower }}">{{ trade.side }}</span></h1>
+    <p>由 <a class="text-link" href="{{ url_for('profile', username=trade.user.username) }}">{{ trade.user.display_name }} @{{ trade.user.username }}</a> 记录</p>
+  </div>
+  <div class="detail-profit">
+    <span>净盈亏</span>
+    <strong class="{{ 'positive' if trade.net_profit >= 0 else 'negative' }}">{{ '+' if trade.net_profit > 0 else '' }}{{ trade.net_profit|money }}</strong>
+  </div>
+</section>
+
+<section class="detail-grid">
+  <article class="detail-card"><span>开仓时间</span><strong>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</strong></article>
+  <article class="detail-card"><span>平仓时间</span><strong>{{ trade.close_time.strftime('%Y-%m-%d %H:%M') if trade.close_time else '持仓中' }}</strong></article>
+  <article class="detail-card"><span>手数</span><strong>{{ trade.volume }}</strong></article>
+  <article class="detail-card"><span>入场 → 出场</span><strong>{{ trade.entry_price or '—' }} → {{ trade.exit_price or '—' }}</strong></article>
+  <article class="detail-card"><span>交易盈亏</span><strong>{{ trade.profit|money }}</strong></article>
+  <article class="detail-card"><span>手续费 / 库存费</span><strong>{{ trade.commission|money }} / {{ trade.swap|money }}</strong></article>
+</section>
+
+<section class="journal-card">
+  <p class="eyebrow">REVIEW & LESSONS</p>
+  <h2>交易日志与复盘</h2>
+  {% if trade.notes %}<div class="journal-body">{{ trade.notes }}</div>{% else %}<p class="muted-text">这笔交易还没有填写复盘日志。</p>{% endif %}
+  {% if trade.screenshot_data %}
+    <a class="secondary-button" href="{{ url_for('screenshot', trade_id=trade.id) }}" target="_blank">查看交易截图</a>
+  {% endif %}
+</section>
+
+{% if current_user and current_user.id == trade.user_id %}
+<div class="button-row detail-actions"><a class="primary-button" href="{{ url_for('edit_trade', trade_id=trade.id) }}">编辑这笔交易</a><a class="secondary-button" href="{{ url_for('dashboard') }}">返回我的交易台</a></div>
+{% endif %}
+{% endblock %}

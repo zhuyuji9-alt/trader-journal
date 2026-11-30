@@ -1,11 +1,12 @@
 import io
 import os
+import sqlite3
 
 import pytest
 
 os.environ["ADMIN_PASSWORD"] = "test-password"
 
-from app import Trade, create_app, db
+from app import Trade, User, create_app, db
 
 
 @pytest.fixture()
@@ -31,73 +32,195 @@ def csrf(client):
         return session["csrf_token"]
 
 
-def login(client):
+def register(client, username="alice", display_name="Alice", password="password-123"):
     return client.post(
-        "/login",
-        data={"csrf_token": csrf(client), "password": "test-password"},
+        "/register",
+        data={
+            "csrf_token": csrf(client),
+            "username": username,
+            "display_name": display_name,
+            "password": password,
+            "password_confirmation": password,
+        },
         follow_redirects=True,
     )
 
 
-def test_health_and_empty_dashboard(client):
-    assert client.get("/healthz").json == {"status": "ok"}
-    response = client.get("/")
-    assert response.status_code == 200
-    assert "还没有交易记录" in response.get_data(as_text=True)
-
-
-def test_manual_trade_is_public(client, app):
-    assert login(client).status_code == 200
-    response = client.post(
-        "/admin/trades/new",
+def login(client, username="alice", password="password-123"):
+    return client.post(
+        "/login",
         data={
             "csrf_token": csrf(client),
-            "symbol": "XAUUSD",
+            "username": username,
+            "password": password,
+        },
+        follow_redirects=True,
+    )
+
+
+def logout(client):
+    return client.post(
+        "/logout", data={"csrf_token": csrf(client)}, follow_redirects=True
+    )
+
+
+def add_trade(client, *, symbol="XAUUSD", profit="77.00", notes="按计划突破入场"):
+    return client.post(
+        "/trades/new",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": symbol,
             "side": "BUY",
             "open_time": "2026-11-28T09:15",
             "close_time": "2026-11-28T10:42",
             "volume": "0.10",
             "entry_price": "4180.50",
             "exit_price": "4188.20",
-            "profit": "77.00",
+            "profit": profit,
             "commission": "-1.40",
             "swap": "0",
-            "notes": "测试记录",
+            "notes": notes,
         },
         follow_redirects=True,
     )
+
+
+def test_health_home_and_admin_seed(client, app):
+    assert client.get("/healthz").json == {"status": "ok"}
+    assert client.get("/").status_code == 200
+    with app.app_context():
+        admin = db.session.query(User).filter_by(username="admin").one()
+        assert admin.is_admin
+
+
+def test_registration_login_and_dashboard(client, app):
+    response = register(client)
     assert response.status_code == 200
+    assert "Alice的交易台" in response.get_data(as_text=True)
+    logout(client)
+    assert login(client).status_code == 200
+    with app.app_context():
+        assert db.session.query(User).filter_by(username="alice").count() == 1
+
+
+def test_user_trade_journal_is_public(client, app):
+    register(client)
+    response = add_trade(client)
+    assert response.status_code == 200
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        trade_id = trade.id
+        assert trade.user.username == "alice"
+        assert str(trade.net_profit) == "75.60"
+
     public = client.get("/").get_data(as_text=True)
     assert "XAUUSD" in public
     assert "+75.60" in public
+    profile = client.get("/traders/alice").get_data(as_text=True)
+    assert "按计划突破入场" in profile
+    detail = client.get(f"/trades/{trade_id}").get_data(as_text=True)
+    assert "交易日志与复盘" in detail
+    assert "按计划突破入场" in detail
+
+
+def test_users_cannot_edit_each_others_trades(client, app):
+    register(client, "alice", "Alice")
+    add_trade(client)
     with app.app_context():
-        assert db.session.query(Trade).count() == 1
+        trade_id = db.session.query(Trade).filter_by(symbol="XAUUSD").one().id
+    logout(client)
+    register(client, "bob", "Bob")
+    assert client.get(f"/trades/{trade_id}/edit").status_code == 404
+    response = client.post(
+        f"/trades/{trade_id}/delete",
+        data={"csrf_token": csrf(client)},
+        follow_redirects=False,
+    )
+    assert response.status_code == 404
 
 
-def test_csv_import(client, app):
-    login(client)
+def test_leaderboard_orders_by_net_profit(client):
+    register(client, "alice", "Alice")
+    add_trade(client, symbol="EURUSD", profit="10")
+    logout(client)
+    register(client, "bob", "Bob")
+    add_trade(client, symbol="GBPUSD", profit="100")
+    board = client.get("/leaderboard").get_data(as_text=True)
+    assert board.index("Bob") < board.index("Alice")
+
+
+def test_csv_import_is_owned_by_current_user(client, app):
+    register(client)
     csv_data = (
         "Open Time,Close Time,Symbol,Side,Volume,Entry Price,Exit Price,Profit,Commission,Swap,Notes\n"
         "2026-11-29 14:08:00,2026-11-29 14:35:00,EURUSD,SELL,0.20,1.1592,1.16005,-17,-0.8,0,止损执行正常\n"
     ).encode("utf-8")
     response = client.post(
-        "/admin/import",
-        data={"csrf_token": csrf(client), "csv_file": (io.BytesIO(csv_data), "sample.csv")},
+        "/import",
+        data={
+            "csrf_token": csrf(client),
+            "csv_file": (io.BytesIO(csv_data), "sample.csv"),
+        },
         content_type="multipart/form-data",
         follow_redirects=True,
     )
     assert response.status_code == 200
     assert "已导入 1 条记录" in response.get_data(as_text=True)
     with app.app_context():
-        trade = db.session.query(Trade).one()
-        assert trade.symbol == "EURUSD"
+        trade = db.session.query(Trade).filter_by(symbol="EURUSD").one()
+        assert trade.user.username == "alice"
         assert str(trade.net_profit) == "-17.80"
 
 
 def test_login_rejects_wrong_password(client):
-    response = client.post(
-        "/login",
-        data={"csrf_token": csrf(client), "password": "wrong"},
-        follow_redirects=True,
+    register(client)
+    logout(client)
+    response = login(client, password="wrong-password")
+    assert "用户名或密码不正确" in response.get_data(as_text=True)
+
+
+def test_legacy_trade_schema_is_migrated_and_backfilled(tmp_path):
+    database_path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(database_path)
+    connection.executescript(
+        """
+        CREATE TABLE trade (
+            id INTEGER PRIMARY KEY,
+            open_time DATETIME NOT NULL,
+            close_time DATETIME,
+            symbol VARCHAR(32) NOT NULL,
+            side VARCHAR(8) NOT NULL,
+            volume NUMERIC(18,4),
+            entry_price NUMERIC(24,8),
+            exit_price NUMERIC(24,8),
+            profit NUMERIC(18,2),
+            commission NUMERIC(18,2),
+            swap NUMERIC(18,2),
+            notes TEXT,
+            screenshot_name VARCHAR(255),
+            screenshot_mime VARCHAR(64),
+            screenshot_data BLOB,
+            source VARCHAR(32),
+            created_at DATETIME
+        );
+        INSERT INTO trade (
+            id, open_time, symbol, side, volume, profit, commission, swap, notes, source
+        ) VALUES (
+            1, '2026-11-28 09:15:00', 'XAUUSD', 'BUY', 0.1, 12, -1, 0, '旧日志', 'manual'
+        );
+        """
     )
-    assert "密码不正确" in response.get_data(as_text=True)
+    connection.commit()
+    connection.close()
+
+    legacy_app = create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "test-secret",
+            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{database_path}",
+        }
+    )
+    with legacy_app.app_context():
+        trade = db.session.get(Trade, 1)
+        assert trade.user.username == "admin"
+        assert trade.notes == "旧日志"

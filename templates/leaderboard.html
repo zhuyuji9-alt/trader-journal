@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}交易排行榜 · 交易者公开日志{% endblock %}
+{% block content %}
+<section class="page-intro">
+  <p class="eyebrow">OPEN LEADERBOARD</p>
+  <h1>真实盈亏排行榜</h1>
+  <p>按照已公开交易的累计净盈亏排序。排名不是终点，稳定记录和复盘才是。</p>
+</section>
+<div class="leaderboard-card">
+  <div class="leaderboard-head"><span>排名</span><span>交易者</span><span>交易数</span><span>累计净盈亏</span></div>
+  {% for entry in leaderboard %}
+  <a class="leaderboard-row" href="{{ url_for('profile', username=entry.user.username) }}">
+    <span class="rank {{ 'podium' if entry.rank <= 3 else '' }}">{{ entry.rank }}</span>
+    <span class="leader-user"><span class="avatar">{{ entry.user.display_name[:1] }}</span><span><strong>{{ entry.user.display_name }}</strong><small>@{{ entry.user.username }}</small></span></span>
+    <span>{{ entry.trade_count }} 笔</span>
+    <strong class="{{ 'positive' if entry.net_profit >= 0 else 'negative' }}">{{ '+' if entry.net_profit > 0 else '' }}{{ entry.net_profit|money }}</strong>
+  </a>
+  {% else %}
+  <div class="empty-state"><p>榜单还没有数据。</p></div>
+  {% endfor %}
+</div>
+{% endblock %}

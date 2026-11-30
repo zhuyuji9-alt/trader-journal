@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ profile_user.display_name }}的交易档案{% endblock %}
+{% block content %}
+<section class="profile-header">
+  <span class="avatar hero-avatar">{{ profile_user.display_name[:1] }}</span>
+  <div>
+    <p class="eyebrow">PUBLIC TRADER PROFILE</p>
+    <h1>{{ profile_user.display_name }}</h1>
+    <p>@{{ profile_user.username }} · 加入于 {{ profile_user.created_at.strftime('%Y-%m-%d') }}</p>
+  </div>
+  {% if current_user and current_user.id == profile_user.id %}
+    <a class="primary-button" href="{{ url_for('new_trade') }}">＋ 记录交易</a>
+  {% endif %}
+</section>
+
+<section class="stats-grid">
+  <article class="stat-card accent"><span>累计净盈亏</span><strong class="{{ 'positive' if stats.total_net >= 0 else 'negative' }}">{{ '+' if stats.total_net > 0 else '' }}{{ stats.total_net|money }}</strong></article>
+  <article class="stat-card"><span>交易笔数</span><strong>{{ stats.count }}</strong></article>
+  <article class="stat-card"><span>胜率</span><strong>{{ '%.1f'|format(stats.win_rate) }}%</strong></article>
+  <article class="stat-card"><span>盈利 / 亏损</span><strong>{{ stats.wins }} / {{ stats.losses }}</strong></article>
+</section>
+
+<div class="section-heading">
+  <div><p class="eyebrow">TRADE JOURNALS</p><h2>交易与复盘</h2></div>
+  <span>净盈亏 = 交易盈亏 + 手续费 + 库存费</span>
+</div>
+<div class="trade-list">
+{% for trade in trades %}
+  <article class="trade-card">
+    <div class="trade-main">
+      <div class="trade-symbol"><strong>{{ trade.symbol }}</strong><span class="badge {{ trade.side|lower }}">{{ trade.side }}</span></div>
+      <div class="trade-meta"><span>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</span><span>{{ trade.volume }} 手</span>{% if trade.entry_price is not none %}<span>{{ trade.entry_price }} → {{ trade.exit_price or '持仓中' }}</span>{% endif %}</div>
+      {% if trade.notes %}<p class="journal-preview">{{ trade.notes|truncate(180) }}</p>{% endif %}
+    </div>
+    <div class="trade-result">
+      <span>净盈亏</span>
+      <strong class="{{ 'positive' if trade.net_profit >= 0 else 'negative' }}">{{ '+' if trade.net_profit > 0 else '' }}{{ trade.net_profit|money }}</strong>
+      <a href="{{ url_for('trade_detail', trade_id=trade.id) }}">查看完整日志 →</a>
+    </div>
+  </article>
+{% else %}
+  <div class="empty-state"><h3>还没有公开交易</h3><p>记录会在这里形成一条清晰的成长轨迹。</p></div>
+{% endfor %}
+</div>
+{% endblock %}

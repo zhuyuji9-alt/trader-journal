@@ -1,14 +1,15 @@
 {% extends "base.html" %}
-{% block title %}导入 MT5 CSV · 交易员成长档案{% endblock %}
+{% block title %}导入 MT5 CSV · 交易者公开日志{% endblock %}
 {% block content %}
 <section class="form-card">
-  <p class="eyebrow">MT5 IMPORT</p><h1>导入 MT5 CSV</h1>
-  <p>支持 UTF-8、GB18030 和 UTF-16 编码，并自动识别中英文常见列名。至少需要“品种 / Symbol”和“盈亏 / Profit”两列。</p>
+  <p class="eyebrow">IMPORT MY TRADES</p>
+  <h1>导入我的 MT5 CSV</h1>
+  <p>导入的数据只会归到你的账号。支持 UTF-8、GB18030 和 UTF-16，并自动识别常见中英文列名。</p>
   <form method="post" enctype="multipart/form-data" class="stack-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>选择 CSV 文件<input type="file" name="csv_file" accept=".csv,text/csv" required></label>
     <div class="button-row"><a class="secondary-button" href="{{ url_for('sample_csv') }}">下载示例 CSV</a><button class="primary-button" type="submit">开始导入</button></div>
   </form>
-  <p class="hint">如果你的 MT5 导出列名不同，先按示例表头另存一份；之后可根据真实报表继续适配。</p>
+  <p class="hint">至少需要“品种 / Symbol”和“盈亏 / Profit”两列。导入后可以逐笔补充日志和截图。</p>
 </section>
 {% endblock %}
