@@ -7,7 +7,15 @@
   <p>如实填写结果，并写下当时的逻辑、情绪、执行偏差和下一次改进点。</p>
   <form method="post" enctype="multipart/form-data" class="grid-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>交易品种<input name="symbol" required placeholder="例如 XAUUSD" value="{{ trade.symbol if trade else request.form.get('symbol', '') }}"></label>
+    {% set selected_symbol = trade.symbol if trade else request.form.get('symbol', '') %}
+    {% set symbol_values = symbol_choices|map(attribute=0)|list %}
+    <label>交易品种
+      <select name="symbol" required>
+        <option value="">请选择交易品种</option>
+        {% if selected_symbol and selected_symbol not in symbol_values %}<option value="{{ selected_symbol }}" selected>{{ selected_symbol }} / 原有品种</option>{% endif %}
+        {% for value, label in symbol_choices %}<option value="{{ value }}" {{ 'selected' if selected_symbol == value }}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
     <label>方向<select name="side"><option value="BUY" {{ 'selected' if not trade or trade.side == 'BUY' }}>BUY / 做多</option><option value="SELL" {{ 'selected' if trade and trade.side == 'SELL' }}>SELL / 做空</option></select></label>
     <label>开仓时间<input type="datetime-local" name="open_time" required value="{{ trade.open_time.strftime('%Y-%m-%dT%H:%M') if trade else request.form.get('open_time', '') }}"></label>
     <label>平仓时间<input type="datetime-local" name="close_time" value="{{ trade.close_time.strftime('%Y-%m-%dT%H:%M') if trade and trade.close_time else request.form.get('close_time', '') }}"></label>
@@ -17,7 +25,15 @@
     <label>交易盈亏<input type="number" step="0.01" name="profit" required value="{{ trade.profit if trade else request.form.get('profit', '0') }}"></label>
     <label>手续费<input type="number" step="0.01" name="commission" value="{{ trade.commission if trade else request.form.get('commission', '0') }}"></label>
     <label>库存费<input type="number" step="0.01" name="swap" value="{{ trade.swap if trade else request.form.get('swap', '0') }}"></label>
-    <label class="full">交易日志 / 复盘<textarea name="notes" rows="9" placeholder="进场逻辑：&#10;执行过程：&#10;当时情绪：&#10;做得好的地方：&#10;需要改进的地方：">{{ trade.notes if trade else request.form.get('notes', '') }}</textarea></label>
+    <div class="full form-section-heading"><strong>交易日志 / 复盘</strong><small>按项目直接填写；不确定的内容可以留空。</small></div>
+    <label>进场逻辑<textarea name="entry_logic" rows="4" placeholder="为什么在这里进场？依据了什么信号？">{{ journal.entry_logic }}</textarea></label>
+    <label>风险计划<textarea name="risk_plan" rows="4" placeholder="止损位置、目标位置、计划风险是多少？">{{ journal.risk_plan }}</textarea></label>
+    <label>执行过程<textarea name="execution" rows="4" placeholder="是否按计划执行？中途做了哪些调整？">{{ journal.execution }}</textarea></label>
+    <label>当时情绪<textarea name="emotion" rows="4" placeholder="平静、犹豫、焦虑、冲动，还是过度自信？">{{ journal.emotion }}</textarea></label>
+    <label>做得好的地方<textarea name="strengths" rows="4" placeholder="这笔交易有哪些值得继续保持？">{{ journal.strengths }}</textarea></label>
+    <label>需要改进的地方<textarea name="improvements" rows="4" placeholder="哪里偏离计划？问题出在哪里？">{{ journal.improvements }}</textarea></label>
+    <label>下次行动<textarea name="next_action" rows="4" placeholder="下一次遇到类似机会，具体要怎么做？">{{ journal.next_action }}</textarea></label>
+    <label>补充备注<textarea name="extra_notes" rows="4" placeholder="其他需要保留的信息。">{{ journal.extra_notes }}</textarea></label>
     <label class="full">交易截图（JPG/PNG/WebP，最大 3 MB）<input type="file" name="screenshot" accept="image/jpeg,image/png,image/webp"><small>截图会公开显示，上传前请裁掉或遮住账号、姓名等敏感信息。{% if trade and trade.screenshot_data %} 已有截图；不重新选择则保留原图。{% endif %}</small></label>
     <div class="full button-row"><a class="secondary-button" href="{{ url_for('dashboard') }}">取消</a><button class="primary-button" type="submit">保存交易与日志</button></div>
   </form>

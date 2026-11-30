@@ -126,6 +126,47 @@ def test_user_trade_journal_is_public(client, app):
     assert "按计划突破入场" in detail
 
 
+def test_structured_journal_fields_are_saved(client, app):
+    register(client)
+    form_page = client.get("/trades/new").get_data(as_text=True)
+    assert "XAUUSD / 黄金" in form_page
+    assert "BTC / 比特币" in form_page
+    assert 'name="entry_logic"' in form_page
+    assert 'name="risk_plan"' in form_page
+    response = client.post(
+        "/trades/new",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": "USTEC",
+            "side": "BUY",
+            "open_time": "2026-11-28T09:15",
+            "volume": "0.10",
+            "profit": "25",
+            "commission": "-1",
+            "swap": "0",
+            "entry_logic": "趋势回踩后重新站稳",
+            "risk_plan": "前低止损，风险不超过 1%",
+            "execution": "按计划入场，没有追单",
+            "emotion": "平静",
+            "strengths": "等待了确认信号",
+            "improvements": "可以更早移动保护止损",
+            "next_action": "继续等待收盘确认",
+            "extra_notes": "美盘开盘后的机会",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="USTEC").one()
+        trade_id = trade.id
+        assert "【进场逻辑】\n趋势回踩后重新站稳" in trade.notes
+        assert "【风险计划】\n前低止损，风险不超过 1%" in trade.notes
+        assert "【下次行动】\n继续等待收盘确认" in trade.notes
+    edit_page = client.get(f"/trades/{trade_id}/edit").get_data(as_text=True)
+    assert "趋势回踩后重新站稳" in edit_page
+    assert "继续等待收盘确认" in edit_page
+
+
 def test_users_cannot_edit_each_others_trades(client, app):
     register(client, "alice", "Alice")
     add_trade(client)

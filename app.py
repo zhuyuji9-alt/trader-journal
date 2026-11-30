@@ -50,6 +50,31 @@ db = SQLAlchemy()
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{2,24}$")
+SYMBOL_CHOICES = (
+    ("XAUUSD", "XAUUSD / 黄金"),
+    ("XAGUSD", "XAGUSD / 白银"),
+    ("BTC", "BTC / 比特币"),
+    ("ETH", "ETH / 以太坊"),
+    ("USTEC", "USTEC / 纳斯达克"),
+    ("US30", "US30 / 道琼斯"),
+    ("SPX500", "SPX500 / 标普 500"),
+    ("USOIL", "USOIL / 原油"),
+    ("EURUSD", "EURUSD / 欧元美元"),
+    ("GBPUSD", "GBPUSD / 英镑美元"),
+    ("USDJPY", "USDJPY / 美元日元"),
+    ("GBPJPY", "GBPJPY / 英镑日元"),
+    ("AUDUSD", "AUDUSD / 澳元美元"),
+)
+JOURNAL_SECTIONS = (
+    ("entry_logic", "进场逻辑"),
+    ("risk_plan", "风险计划"),
+    ("execution", "执行过程"),
+    ("emotion", "当时情绪"),
+    ("strengths", "做得好的地方"),
+    ("improvements", "需要改进的地方"),
+    ("next_action", "下次行动"),
+    ("extra_notes", "补充备注"),
+)
 
 
 class User(db.Model):
@@ -143,6 +168,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         return {
             "csrf_token": session.get("csrf_token", ""),
             "current_user": g.get("user"),
+            "symbol_choices": SYMBOL_CHOICES,
         }
 
     @app.template_filter("money")
@@ -278,10 +304,16 @@ def create_app(test_config: dict | None = None) -> Flask:
             except ValueError as exc:
                 db.session.rollback()
                 flash(str(exc), "error")
-                return render_template("trade_form.html", trade=None), 400
+                return render_template(
+                    "trade_form.html",
+                    trade=None,
+                    journal=_journal_values(form=request.form),
+                ), 400
             flash("交易和复盘日志已保存。", "success")
             return redirect(url_for("dashboard"))
-        return render_template("trade_form.html", trade=None)
+        return render_template(
+            "trade_form.html", trade=None, journal=_journal_values()
+        )
 
     @app.get("/trades/<int:trade_id>")
     def trade_detail(trade_id: int):
@@ -301,10 +333,18 @@ def create_app(test_config: dict | None = None) -> Flask:
             except ValueError as exc:
                 db.session.rollback()
                 flash(str(exc), "error")
-                return render_template("trade_form.html", trade=trade), 400
+                return render_template(
+                    "trade_form.html",
+                    trade=trade,
+                    journal=_journal_values(form=request.form),
+                ), 400
             flash("交易和复盘日志已更新。", "success")
             return redirect(url_for("dashboard"))
-        return render_template("trade_form.html", trade=trade)
+        return render_template(
+            "trade_form.html",
+            trade=trade,
+            journal=_journal_values(notes=trade.notes),
+        )
 
     @app.post("/trades/<int:trade_id>/delete")
     @user_required
@@ -528,7 +568,7 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
     trade.profit = _parse_decimal(form.get("profit", "0"), "交易盈亏")
     trade.commission = _parse_decimal(form.get("commission", "0"), "手续费")
     trade.swap = _parse_decimal(form.get("swap", "0"), "库存费")
-    trade.notes = form.get("notes", "").strip()[:10000]
+    trade.notes = _compose_journal(form)
     trade.source = trade.source or "manual"
 
     if screenshot and screenshot.filename:
@@ -540,6 +580,37 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
         trade.screenshot_name = Path(screenshot.filename).name[:255]
         trade.screenshot_mime = screenshot.mimetype
         trade.screenshot_data = data
+
+
+def _compose_journal(form) -> str:
+    sections = []
+    for key, label in JOURNAL_SECTIONS:
+        value = form.get(key, "").strip()
+        if value:
+            sections.append(f"【{label}】\n{value}")
+    if sections:
+        return "\n\n".join(sections)[:10000]
+    return form.get("notes", "").strip()[:10000]
+
+
+def _journal_values(notes: str = "", form=None) -> dict[str, str]:
+    if form is not None:
+        return {key: form.get(key, "").strip() for key, _ in JOURNAL_SECTIONS}
+
+    values = {key: "" for key, _ in JOURNAL_SECTIONS}
+    if not notes:
+        return values
+    labels_to_keys = {label: key for key, label in JOURNAL_SECTIONS}
+    pattern = re.compile(r"【([^】]+)】\s*\n?(.*?)(?=\n{2,}【[^】]+】|\Z)", re.S)
+    matches = pattern.findall(notes)
+    if not matches:
+        values["extra_notes"] = notes
+        return values
+    for label, value in matches:
+        key = labels_to_keys.get(label)
+        if key:
+            values[key] = value.strip()
+    return values
 
 
 def _parse_datetime(value: str, *, required: bool) -> datetime | None:
