@@ -344,8 +344,10 @@ body.modal-open { overflow: hidden; }
   background: #030405;
   overscroll-behavior: contain;
 }
+.screenshot-stage.can-pan { cursor: grab; }
+.screenshot-stage.is-panning { cursor: grabbing; user-select: none; }
 .screenshot-canvas { width: 100%; min-width: 1px; margin: 0 auto; transition: width .12s ease-out; }
-.screenshot-canvas img { display: block; width: 100%; height: auto; max-width: none; user-select: none; }
+.screenshot-canvas img { display: block; width: 100%; height: auto; max-width: none; pointer-events: none; user-select: none; }
 .screenshot-viewer-hint { margin: 0; padding: 8px 16px; color: var(--muted); text-align: center; font-size: 11px; }
 
 .empty-state { padding: 65px 24px; border: 1px dashed var(--line); color: var(--muted); text-align: center; }

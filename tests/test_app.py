@@ -239,7 +239,9 @@ def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
     assert 'id="screenshot-viewer"' in detail
     assert 'id="screenshot-zoom-in"' in detail
     assert 'id="screenshot-zoom-out"' in detail
-    assert "鼠标滚轮可缩放" in detail
+    assert "放大后按住图片拖动" in detail
+    assert "stage.addEventListener('pointerdown'" in detail
+    assert "stage.scrollLeft = dragStartScrollLeft" in detail
     assert 'target="_blank"' not in detail
 
 

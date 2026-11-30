@@ -49,7 +49,7 @@
         <img src="{{ url_for('screenshot', trade_id=trade.id) }}" alt="{{ trade.symbol }} 交易截图" draggable="false">
       </div>
     </div>
-    <p class="screenshot-viewer-hint">鼠标滚轮可缩放，按 Esc 关闭</p>
+    <p class="screenshot-viewer-hint">放大后按住图片拖动，鼠标滚轮可缩放，按 Esc 关闭</p>
   </div>
 </dialog>
 
@@ -65,6 +65,11 @@
   const canvas = document.getElementById('screenshot-canvas');
   const zoomLabel = document.getElementById('screenshot-zoom-level');
   let zoom = 1;
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragStartScrollLeft = 0;
+  let dragStartScrollTop = 0;
 
   const setZoom = (nextZoom) => {
     zoom = Math.min(3, Math.max(0.5, Math.round(nextZoom * 10) / 10));
@@ -72,6 +77,11 @@
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
     zoomOutButton.disabled = zoom <= 0.5;
     zoomInButton.disabled = zoom >= 3;
+    stage.classList.toggle('can-pan', zoom > 1);
+    if (zoom <= 1) {
+      stage.scrollLeft = 0;
+      stage.scrollTop = 0;
+    }
   };
 
   const openViewer = () => {
@@ -91,6 +101,30 @@
     event.preventDefault();
     setZoom(zoom + (event.deltaY < 0 ? 0.1 : -0.1));
   }, { passive: false });
+  stage.addEventListener('pointerdown', (event) => {
+    if (zoom <= 1 || event.button !== 0) return;
+    dragging = true;
+    dragStartX = event.clientX;
+    dragStartY = event.clientY;
+    dragStartScrollLeft = stage.scrollLeft;
+    dragStartScrollTop = stage.scrollTop;
+    stage.classList.add('is-panning');
+    stage.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  stage.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    stage.scrollLeft = dragStartScrollLeft - (event.clientX - dragStartX);
+    stage.scrollTop = dragStartScrollTop - (event.clientY - dragStartY);
+  });
+  const stopPanning = (event) => {
+    if (!dragging) return;
+    dragging = false;
+    stage.classList.remove('is-panning');
+    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+  };
+  stage.addEventListener('pointerup', stopPanning);
+  stage.addEventListener('pointercancel', stopPanning);
   viewer.addEventListener('click', (event) => {
     if (event.target === viewer) closeViewer();
   });
