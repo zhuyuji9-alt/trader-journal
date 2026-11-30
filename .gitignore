@@ -5,3 +5,4 @@ instance/
 *.pyc
 *.sqlite3
 .env
+.deploy/
