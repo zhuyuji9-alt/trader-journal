@@ -4,8 +4,9 @@
 <section class="form-card wide">
   <p class="eyebrow">TRADE ENTRY & JOURNAL</p>
   <h1>{{ '编辑交易与日志' if trade else '记录一笔交易' }}</h1>
-  <p>如实填写结果，并写下当时的逻辑、情绪、执行偏差和下一次改进点。</p>
-  <form method="post" enctype="multipart/form-data" class="grid-form">
+  <p>手动记录会根据品种、方向、手数和开平仓价自动计算交易盈亏；CSV 导入的记录保留原始盈亏。</p>
+  {% set imported_trade = trade and trade.source == 'mt5_csv' %}
+  <form method="post" enctype="multipart/form-data" class="grid-form" id="trade-form" data-imported="{{ 'true' if imported_trade else 'false' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% set selected_symbol = trade.symbol if trade else request.form.get('symbol', '') %}
     {% set symbol_values = symbol_choices|map(attribute=0)|list %}
@@ -22,7 +23,11 @@
     <label>手数<input type="number" step="0.0001" name="volume" value="{{ trade.volume if trade else request.form.get('volume', '0.01') }}"></label>
     <label>入场价<input type="number" step="any" name="entry_price" value="{{ trade.entry_price if trade and trade.entry_price is not none else request.form.get('entry_price', '') }}"></label>
     <label>出场价<input type="number" step="any" name="exit_price" value="{{ trade.exit_price if trade and trade.exit_price is not none else request.form.get('exit_price', '') }}"></label>
-    <label>交易盈亏<input type="number" step="0.01" name="profit" required value="{{ trade.profit if trade else request.form.get('profit', '0') }}"></label>
+    {% if imported_trade %}
+    <label>交易盈亏（导入值）<input type="number" step="0.01" name="profit" required value="{{ trade.profit|decimal2 }}"><small>CSV 导入记录不自动重算。</small></label>
+    {% else %}
+    <label>交易盈亏（自动计算）<input type="text" id="profit-preview" readonly value="{{ trade.profit|decimal2 if trade else '0.00' }}"><small id="profit-hint">填写平仓价后自动计算；手续费和库存费另计。计算采用常见合约规格，平台规格不同时以 CSV 导入结果为准。</small></label>
+    {% endif %}
     <label>手续费<input type="number" step="0.01" name="commission" value="{{ trade.commission if trade else request.form.get('commission', '0') }}"></label>
     <label>库存费<input type="number" step="0.01" name="swap" value="{{ trade.swap if trade else request.form.get('swap', '0') }}"></label>
     <div class="full form-section-heading"><strong>交易日志 / 复盘</strong><small>按项目直接填写；不确定的内容可以留空。</small></div>
@@ -38,4 +43,39 @@
     <div class="full button-row"><a class="secondary-button" href="{{ url_for('dashboard') }}">取消</a><button class="primary-button" type="submit">保存交易与日志</button></div>
   </form>
 </section>
+{% if not imported_trade %}
+<script>
+(() => {
+  const form = document.getElementById('trade-form');
+  const output = document.getElementById('profit-preview');
+  const contractSizes = {{ symbol_contract_sizes|tojson }};
+  const jpyQuoted = new Set({{ jpy_quoted_symbols|tojson }});
+  const number = (name) => Number.parseFloat(form.elements[name].value);
+
+  function updateProfit() {
+    const symbol = form.elements.symbol.value;
+    const side = form.elements.side.value;
+    const volume = number('volume');
+    const entry = number('entry_price');
+    const exit = number('exit_price');
+    const contractSize = Number(contractSizes[symbol] || 1);
+    if (![volume, entry, exit, contractSize].every(Number.isFinite)) {
+      output.value = '0.00';
+      return;
+    }
+    let profit = (exit - entry) * contractSize * volume * (side === 'SELL' ? -1 : 1);
+    if (jpyQuoted.has(symbol)) {
+      profit = exit === 0 ? 0 : profit / exit;
+    }
+    output.value = profit.toFixed(2);
+  }
+
+  ['symbol', 'side', 'volume', 'entry_price', 'exit_price'].forEach((name) => {
+    form.elements[name].addEventListener('input', updateProfit);
+    form.elements[name].addEventListener('change', updateProfit);
+  });
+  updateProfit();
+})();
+</script>
+{% endif %}
 {% endblock %}

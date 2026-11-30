@@ -64,7 +64,16 @@ def logout(client):
     )
 
 
-def add_trade(client, *, symbol="XAUUSD", profit="77.00", notes="按计划突破入场"):
+def add_trade(
+    client,
+    *,
+    symbol="XAUUSD",
+    entry_price="4180.50",
+    exit_price="4188.20",
+    volume="0.10",
+    profit="9999.00",
+    notes="按计划突破入场",
+):
     return client.post(
         "/trades/new",
         data={
@@ -73,9 +82,9 @@ def add_trade(client, *, symbol="XAUUSD", profit="77.00", notes="按计划突破
             "side": "BUY",
             "open_time": "2026-11-28T09:15",
             "close_time": "2026-11-28T10:42",
-            "volume": "0.10",
-            "entry_price": "4180.50",
-            "exit_price": "4188.20",
+            "volume": volume,
+            "entry_price": entry_price,
+            "exit_price": exit_price,
             "profit": profit,
             "commission": "-1.40",
             "swap": "0",
@@ -124,6 +133,10 @@ def test_user_trade_journal_is_public(client, app):
     detail = client.get(f"/trades/{trade_id}").get_data(as_text=True)
     assert "交易日志与复盘" in detail
     assert "按计划突破入场" in detail
+    assert "0.10" in detail
+    assert "4180.50 → 4188.20" in detail
+    assert "0.1000" not in detail
+    assert "4180.50000000" not in detail
 
 
 def test_structured_journal_fields_are_saved(client, app):
@@ -133,6 +146,7 @@ def test_structured_journal_fields_are_saved(client, app):
     assert "BTC / 比特币" in form_page
     assert 'name="entry_logic"' in form_page
     assert 'name="risk_plan"' in form_page
+    assert "交易盈亏（自动计算）" in form_page
     response = client.post(
         "/trades/new",
         data={
@@ -185,13 +199,29 @@ def test_users_cannot_edit_each_others_trades(client, app):
 
 def test_leaderboard_orders_by_net_profit(client):
     register(client, "alice", "Alice")
-    add_trade(client, symbol="EURUSD", profit="10")
+    add_trade(client, symbol="EURUSD", entry_price="1.1000", exit_price="1.1010")
     logout(client)
     register(client, "bob", "Bob")
-    add_trade(client, symbol="GBPUSD", profit="100")
+    add_trade(client, symbol="GBPUSD", entry_price="1.2000", exit_price="1.2100")
     board = client.get("/leaderboard").get_data(as_text=True)
     assert board.index("Bob") < board.index("Alice")
     assert "站长" not in board
+
+
+def test_manual_trade_profit_is_calculated_server_side(client, app):
+    register(client)
+    add_trade(
+        client,
+        symbol="XAUUSD",
+        entry_price="5638.22",
+        exit_price="5640.22",
+        volume="1",
+        profit="999999.00",
+    )
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        assert str(trade.profit) == "200.00"
+        assert trade.source == "manual"
 
 
 def test_csv_import_is_owned_by_current_user(client, app):

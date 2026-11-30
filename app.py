@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -65,6 +65,22 @@ SYMBOL_CHOICES = (
     ("GBPJPY", "GBPJPY / 英镑日元"),
     ("AUDUSD", "AUDUSD / 澳元美元"),
 )
+SYMBOL_CONTRACT_SIZES = {
+    "XAUUSD": Decimal("100"),
+    "XAGUSD": Decimal("5000"),
+    "BTC": Decimal("1"),
+    "ETH": Decimal("1"),
+    "USTEC": Decimal("1"),
+    "US30": Decimal("1"),
+    "SPX500": Decimal("1"),
+    "USOIL": Decimal("1000"),
+    "EURUSD": Decimal("100000"),
+    "GBPUSD": Decimal("100000"),
+    "USDJPY": Decimal("100000"),
+    "GBPJPY": Decimal("100000"),
+    "AUDUSD": Decimal("100000"),
+}
+JPY_QUOTED_SYMBOLS = {"USDJPY", "GBPJPY"}
 JOURNAL_SECTIONS = (
     ("entry_logic", "进场逻辑"),
     ("risk_plan", "风险计划"),
@@ -169,11 +185,19 @@ def create_app(test_config: dict | None = None) -> Flask:
             "csrf_token": session.get("csrf_token", ""),
             "current_user": g.get("user"),
             "symbol_choices": SYMBOL_CHOICES,
+            "symbol_contract_sizes": {
+                symbol: str(size) for symbol, size in SYMBOL_CONTRACT_SIZES.items()
+            },
+            "jpy_quoted_symbols": sorted(JPY_QUOTED_SYMBOLS),
         }
 
     @app.template_filter("money")
     def money(value):
         return f"{Decimal(value or 0):,.2f}"
+
+    @app.template_filter("decimal2")
+    def decimal2(value):
+        return f"{Decimal(value or 0):.2f}"
 
     def user_required(view):
         @wraps(view)
@@ -555,6 +579,7 @@ def _community_stats() -> dict:
 
 
 def _populate_trade(trade: Trade, form, screenshot) -> None:
+    imported_trade = trade.source == "mt5_csv"
     symbol = form.get("symbol", "").strip().upper()
     if not symbol:
         raise ValueError("交易品种不能为空。")
@@ -565,7 +590,16 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
     trade.volume = _parse_decimal(form.get("volume", "0"), "手数")
     trade.entry_price = _parse_optional_decimal(form.get("entry_price", ""), "入场价")
     trade.exit_price = _parse_optional_decimal(form.get("exit_price", ""), "出场价")
-    trade.profit = _parse_decimal(form.get("profit", "0"), "交易盈亏")
+    if imported_trade:
+        trade.profit = _parse_decimal(form.get("profit", str(trade.profit or 0)), "交易盈亏")
+    else:
+        trade.profit = _calculate_manual_profit(
+            symbol=trade.symbol,
+            side=trade.side,
+            volume=trade.volume,
+            entry_price=trade.entry_price,
+            exit_price=trade.exit_price,
+        )
     trade.commission = _parse_decimal(form.get("commission", "0"), "手续费")
     trade.swap = _parse_decimal(form.get("swap", "0"), "库存费")
     trade.notes = _compose_journal(form)
@@ -580,6 +614,26 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
         trade.screenshot_name = Path(screenshot.filename).name[:255]
         trade.screenshot_mime = screenshot.mimetype
         trade.screenshot_data = data
+
+
+def _calculate_manual_profit(
+    *,
+    symbol: str,
+    side: str,
+    volume: Decimal,
+    entry_price: Decimal | None,
+    exit_price: Decimal | None,
+) -> Decimal:
+    if entry_price is None or exit_price is None:
+        return Decimal("0.00")
+    contract_size = SYMBOL_CONTRACT_SIZES.get(symbol, Decimal("1"))
+    direction = Decimal("1") if side == "BUY" else Decimal("-1")
+    profit = (exit_price - entry_price) * contract_size * volume * direction
+    if symbol in JPY_QUOTED_SYMBOLS:
+        if exit_price == 0:
+            raise ValueError("日元品种的出场价不能为 0。")
+        profit /= exit_price
+    return profit.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _compose_journal(form) -> str:
