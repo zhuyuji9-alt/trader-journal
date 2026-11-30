@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: trader-journal
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --workers 2 --bind 0.0.0.0:$PORT "app:create_app()"
+    healthCheckPath: /healthz
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: trader-journal-db
+          property: connectionString
+
+databases:
+  - name: trader-journal-db
+    plan: free
+    databaseName: trader_journal
+    user: trader_journal

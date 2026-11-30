@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="公开、透明的交易员成长档案">
+  <title>{% block title %}交易员成长档案{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark">TJ</span>
+      <span>交易员成长档案</span>
+    </a>
+    <nav>
+      <a href="{{ url_for('index') }}">公开档案</a>
+      {% if is_admin %}
+        <a href="{{ url_for('admin') }}">管理后台</a>
+        <form action="{{ url_for('logout') }}" method="post" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="link-button" type="submit">退出</button>
+        </form>
+      {% else %}
+        <a href="{{ url_for('login') }}">管理员</a>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="page-shell">
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <div class="flash {{ category }}">{{ message }}</div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer>真实记录 · 复盘成长 · 敬畏风险</footer>
+</body>
+</html>

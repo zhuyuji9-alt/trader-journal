@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">PUBLIC TRADING JOURNAL</p>
+    <h1>用真实结果，记录每一步成长。</h1>
+    <p class="hero-copy">公开实际盈亏与交易复盘，不包装，不回避。每一笔记录都为下一次更稳健的决策服务。</p>
+  </div>
+  <div class="status-card">
+    <span class="live-dot"></span> 档案公开更新中
+  </div>
+</section>
+
+<section class="stats-grid">
+  <article class="stat-card accent">
+    <span>累计净盈亏</span>
+    <strong class="{{ 'positive' if total_net >= 0 else 'negative' }}">{{ '+' if total_net > 0 else '' }}{{ total_net|money }}</strong>
+  </article>
+  <article class="stat-card"><span>交易笔数</span><strong>{{ trades|length }}</strong></article>
+  <article class="stat-card"><span>胜率</span><strong>{{ '%.1f'|format(win_rate) }}%</strong></article>
+  <article class="stat-card"><span>盈利 / 亏损</span><strong>{{ wins }} / {{ losses }}</strong></article>
+</section>
+
+<section class="section-heading">
+  <div><p class="eyebrow">TRADE LOG</p><h2>交易记录</h2></div>
+  <span>金额为实际净结果（盈亏 + 手续费 + 库存费）</span>
+</section>
+
+{% if trades %}
+<div class="trade-list">
+  {% for trade in trades %}
+  <article class="trade-card">
+    <div class="trade-main">
+      <div class="trade-symbol"><strong>{{ trade.symbol }}</strong><span class="badge {{ trade.side|lower }}">{{ trade.side }}</span></div>
+      <div class="trade-meta">
+        <span>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</span>
+        <span>{{ trade.volume }} 手</span>
+        {% if trade.entry_price is not none %}<span>{{ trade.entry_price }} → {{ trade.exit_price or '持仓中' }}</span>{% endif %}
+      </div>
+      {% if trade.notes %}<p>{{ trade.notes }}</p>{% endif %}
+    </div>
+    <div class="trade-result">
+      <span>净盈亏</span>
+      <strong class="{{ 'positive' if trade.net_profit >= 0 else 'negative' }}">{{ '+' if trade.net_profit > 0 else '' }}{{ trade.net_profit|money }}</strong>
+      {% if trade.screenshot_data %}<a href="{{ url_for('screenshot', trade_id=trade.id) }}" target="_blank">查看截图</a>{% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty-state"><h3>还没有交易记录</h3><p>第一笔记录发布后会显示在这里。</p></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}管理后台 · 交易员成长档案{% endblock %}
+{% block content %}
+<section class="admin-header">
+  <div><p class="eyebrow">CONTROL ROOM</p><h1>管理后台</h1><p>手动记录交易，或批量导入 MT5 CSV。</p></div>
+  <div class="button-row">
+    <a class="secondary-button" href="{{ url_for('import_csv') }}">导入 MT5 CSV</a>
+    <a class="primary-button" href="{{ url_for('new_trade') }}">＋ 新增交易</a>
+  </div>
+</section>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>时间</th><th>品种</th><th>方向</th><th>手数</th><th>净盈亏</th><th>来源</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for trade in trades %}
+      <tr>
+        <td>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ trade.symbol }}</td><td>{{ trade.side }}</td><td>{{ trade.volume }}</td>
+        <td class="{{ 'positive' if trade.net_profit >= 0 else 'negative' }}">{{ trade.net_profit|money }}</td><td>{{ trade.source }}</td>
+        <td class="actions">
+          <a href="{{ url_for('edit_trade', trade_id=trade.id) }}">编辑</a>
+          <form method="post" action="{{ url_for('delete_trade', trade_id=trade.id) }}" onsubmit="return confirm('确定删除这条交易记录？')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit">删除</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">暂无记录</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

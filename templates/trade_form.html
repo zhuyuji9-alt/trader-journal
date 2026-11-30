@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑' if trade else '新增' }}交易 · 交易员成长档案{% endblock %}
+{% block content %}
+<section class="form-card wide">
+  <p class="eyebrow">TRADE ENTRY</p><h1>{{ '编辑交易' if trade else '新增交易' }}</h1>
+  <form method="post" enctype="multipart/form-data" class="grid-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>交易品种<input name="symbol" required placeholder="例如 XAUUSD" value="{{ trade.symbol if trade else '' }}"></label>
+    <label>方向<select name="side"><option value="BUY" {{ 'selected' if not trade or trade.side == 'BUY' }}>BUY</option><option value="SELL" {{ 'selected' if trade and trade.side == 'SELL' }}>SELL</option></select></label>
+    <label>开仓时间<input type="datetime-local" name="open_time" required value="{{ trade.open_time.strftime('%Y-%m-%dT%H:%M') if trade else '' }}"></label>
+    <label>平仓时间<input type="datetime-local" name="close_time" value="{{ trade.close_time.strftime('%Y-%m-%dT%H:%M') if trade and trade.close_time else '' }}"></label>
+    <label>手数<input type="number" step="0.0001" name="volume" value="{{ trade.volume if trade else '0.01' }}"></label>
+    <label>入场价<input type="number" step="any" name="entry_price" value="{{ trade.entry_price if trade and trade.entry_price is not none else '' }}"></label>
+    <label>出场价<input type="number" step="any" name="exit_price" value="{{ trade.exit_price if trade and trade.exit_price is not none else '' }}"></label>
+    <label>交易盈亏<input type="number" step="0.01" name="profit" required value="{{ trade.profit if trade else '0' }}"></label>
+    <label>手续费<input type="number" step="0.01" name="commission" value="{{ trade.commission if trade else '0' }}"></label>
+    <label>库存费<input type="number" step="0.01" name="swap" value="{{ trade.swap if trade else '0' }}"></label>
+    <label class="full">复盘备注<textarea name="notes" rows="4" placeholder="进场逻辑、执行偏差、改进点……">{{ trade.notes if trade else '' }}</textarea></label>
+    <label class="full">交易截图（JPG/PNG/WebP，最大 3 MB）<input type="file" name="screenshot" accept="image/jpeg,image/png,image/webp"></label>
+    <div class="full button-row"><a class="secondary-button" href="{{ url_for('admin') }}">取消</a><button class="primary-button" type="submit">保存交易</button></div>
+  </form>
+</section>
+{% endblock %}
