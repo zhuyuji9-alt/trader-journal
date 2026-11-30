@@ -301,6 +301,53 @@ input[type="file"] { color: var(--muted); }
 .journal-body { margin: 24px 0; color: #cbd3db; white-space: pre-wrap; }
 .detail-actions { margin-top: 22px; }
 
+body.modal-open { overflow: hidden; }
+.screenshot-modal {
+  width: min(96vw, 1500px);
+  height: min(94vh, 1000px);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid #46515d;
+  background: #090c10;
+  color: var(--text);
+}
+.screenshot-modal::backdrop { background: rgba(0, 0, 0, .88); backdrop-filter: blur(4px); }
+.screenshot-viewer-panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+.screenshot-viewer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.screenshot-viewer-toolbar { display: flex; align-items: center; gap: 8px; }
+.screenshot-viewer-toolbar button {
+  min-width: 38px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid #4b5661;
+  background: #0b0e12;
+  color: var(--text);
+  cursor: pointer;
+}
+.screenshot-viewer-toolbar button:hover { border-color: var(--gold); color: var(--gold); }
+.screenshot-viewer-toolbar button:disabled { opacity: .4; cursor: not-allowed; }
+.screenshot-viewer-toolbar .screenshot-close { margin-left: 8px; border-color: #70404a; font-size: 22px; }
+#screenshot-zoom-level { min-width: 50px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.screenshot-stage {
+  overflow: auto;
+  min-height: 0;
+  padding: 18px;
+  background: #030405;
+  overscroll-behavior: contain;
+}
+.screenshot-canvas { width: 100%; min-width: 1px; margin: 0 auto; transition: width .12s ease-out; }
+.screenshot-canvas img { display: block; width: 100%; height: auto; max-width: none; user-select: none; }
+.screenshot-viewer-hint { margin: 0; padding: 8px 16px; color: var(--muted); text-align: center; font-size: 11px; }
+
 .empty-state { padding: 65px 24px; border: 1px dashed var(--line); color: var(--muted); text-align: center; }
 .empty-state.small { padding: 35px 20px; }
 .flash { margin-bottom: 18px; padding: 13px 16px; border: 1px solid var(--line); background: var(--panel); }
@@ -341,4 +388,9 @@ input[type="file"] { color: var(--muted); }
   .trade-meta { flex-direction: column; gap: 2px; }
   .auth-card, .form-card, .journal-card { padding: 24px; }
   .trader-line { align-items: flex-start; flex-direction: column; }
+  .screenshot-modal { width: 100vw; height: 100vh; }
+  .screenshot-viewer-header { align-items: flex-start; flex-direction: column; gap: 9px; }
+  .screenshot-viewer-toolbar { width: 100%; }
+  .screenshot-viewer-toolbar .screenshot-close { margin-left: auto; }
+  .screenshot-viewer-toolbar #screenshot-zoom-reset { display: none; }
 }

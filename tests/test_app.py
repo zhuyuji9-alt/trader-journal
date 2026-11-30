@@ -224,6 +224,25 @@ def test_manual_trade_profit_is_calculated_server_side(client, app):
         assert trade.source == "manual"
 
 
+def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
+    register(client)
+    add_trade(client)
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        trade.screenshot_name = "chart.png"
+        trade.screenshot_mime = "image/png"
+        trade.screenshot_data = b"fake-png-for-template-test"
+        trade_id = trade.id
+        db.session.commit()
+
+    detail = client.get(f"/trades/{trade_id}").get_data(as_text=True)
+    assert 'id="screenshot-viewer"' in detail
+    assert 'id="screenshot-zoom-in"' in detail
+    assert 'id="screenshot-zoom-out"' in detail
+    assert "鼠标滚轮可缩放" in detail
+    assert 'target="_blank"' not in detail
+
+
 def test_csv_import_is_owned_by_current_user(client, app):
     register(client)
     csv_data = (

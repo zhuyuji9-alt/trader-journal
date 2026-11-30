@@ -27,9 +27,83 @@
   <h2>交易日志与复盘</h2>
   {% if trade.notes %}<div class="journal-body">{{ trade.notes }}</div>{% else %}<p class="muted-text">这笔交易还没有填写复盘日志。</p>{% endif %}
   {% if trade.screenshot_data %}
-    <a class="secondary-button" href="{{ url_for('screenshot', trade_id=trade.id) }}" target="_blank">查看交易截图</a>
+    <button class="secondary-button" id="open-screenshot-viewer" type="button">查看交易截图</button>
   {% endif %}
 </section>
+
+{% if trade.screenshot_data %}
+<dialog class="screenshot-modal" id="screenshot-viewer" aria-labelledby="screenshot-viewer-title">
+  <div class="screenshot-viewer-panel">
+    <header class="screenshot-viewer-header">
+      <strong id="screenshot-viewer-title">{{ trade.symbol }} 交易截图</strong>
+      <div class="screenshot-viewer-toolbar" aria-label="截图缩放工具">
+        <button type="button" id="screenshot-zoom-out" aria-label="缩小截图">−</button>
+        <span id="screenshot-zoom-level" aria-live="polite">100%</span>
+        <button type="button" id="screenshot-zoom-in" aria-label="放大截图">＋</button>
+        <button type="button" id="screenshot-zoom-reset">适合窗口</button>
+        <button class="screenshot-close" type="button" id="close-screenshot-viewer" aria-label="关闭截图">×</button>
+      </div>
+    </header>
+    <div class="screenshot-stage" id="screenshot-stage">
+      <div class="screenshot-canvas" id="screenshot-canvas">
+        <img src="{{ url_for('screenshot', trade_id=trade.id) }}" alt="{{ trade.symbol }} 交易截图" draggable="false">
+      </div>
+    </div>
+    <p class="screenshot-viewer-hint">鼠标滚轮可缩放，按 Esc 关闭</p>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const viewer = document.getElementById('screenshot-viewer');
+  const openButton = document.getElementById('open-screenshot-viewer');
+  const closeButton = document.getElementById('close-screenshot-viewer');
+  const zoomInButton = document.getElementById('screenshot-zoom-in');
+  const zoomOutButton = document.getElementById('screenshot-zoom-out');
+  const resetButton = document.getElementById('screenshot-zoom-reset');
+  const stage = document.getElementById('screenshot-stage');
+  const canvas = document.getElementById('screenshot-canvas');
+  const zoomLabel = document.getElementById('screenshot-zoom-level');
+  let zoom = 1;
+
+  const setZoom = (nextZoom) => {
+    zoom = Math.min(3, Math.max(0.5, Math.round(nextZoom * 10) / 10));
+    canvas.style.width = `${zoom * 100}%`;
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    zoomOutButton.disabled = zoom <= 0.5;
+    zoomInButton.disabled = zoom >= 3;
+  };
+
+  const openViewer = () => {
+    setZoom(1);
+    viewer.showModal();
+    document.body.classList.add('modal-open');
+  };
+
+  const closeViewer = () => viewer.close();
+
+  openButton.addEventListener('click', openViewer);
+  closeButton.addEventListener('click', closeViewer);
+  zoomInButton.addEventListener('click', () => setZoom(zoom + 0.2));
+  zoomOutButton.addEventListener('click', () => setZoom(zoom - 0.2));
+  resetButton.addEventListener('click', () => setZoom(1));
+  stage.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    setZoom(zoom + (event.deltaY < 0 ? 0.1 : -0.1));
+  }, { passive: false });
+  viewer.addEventListener('click', (event) => {
+    if (event.target === viewer) closeViewer();
+  });
+  viewer.addEventListener('close', () => document.body.classList.remove('modal-open'));
+  document.addEventListener('keydown', (event) => {
+    if (!viewer.open) return;
+    if (event.key === '+' || event.key === '=') setZoom(zoom + 0.2);
+    if (event.key === '-') setZoom(zoom - 0.2);
+    if (event.key === '0') setZoom(1);
+  });
+})();
+</script>
+{% endif %}
 
 {% if current_user and current_user.id == trade.user_id %}
 <div class="button-row detail-actions"><a class="primary-button" href="{{ url_for('edit_trade', trade_id=trade.id) }}">编辑这笔交易</a><a class="secondary-button" href="{{ url_for('dashboard') }}">返回我的交易台</a></div>
