@@ -245,6 +245,28 @@ def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
     assert 'target="_blank"' not in detail
 
 
+def test_screenshot_upload_supports_picker_drag_drop_and_paste(client):
+    register(client)
+    page = client.get("/trades/new").get_data(as_text=True)
+    assert 'id="screenshot-drop-zone"' in page
+    assert 'id="trade-screenshot-input"' in page
+    assert 'accept="image/jpeg,image/png,image/webp"' in page
+    assert "dropZone.addEventListener('drop'" in page
+    assert "document.addEventListener('paste'" in page
+    assert "input.files = transfer.files" in page
+    assert "把图片拖到这里，或在页面任意位置按 Ctrl+V" in page
+
+
+def test_latest_journals_show_two_before_scrolling(client):
+    page = client.get("/").get_data(as_text=True)
+    assert 'id="latest-journals-scroll"' in page
+    assert 'aria-label="最新交易日志，可滚动查看更多"' in page
+    assert "if (cards.length <= 2) return" in page
+    assert "cards[0].getBoundingClientRect().height" in page
+    assert "cards[1].getBoundingClientRect().height" in page
+    assert "list.classList.add('is-scrollable')" in page
+
+
 def test_csv_import_is_owned_by_current_user(client, app):
     register(client)
     csv_data = (

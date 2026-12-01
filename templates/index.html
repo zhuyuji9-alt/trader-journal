@@ -54,7 +54,7 @@
     <div class="section-heading compact">
       <div><p class="eyebrow">LATEST JOURNALS</p><h2>最新交易日志</h2></div>
     </div>
-    <div class="trade-list">
+    <div class="trade-list latest-journals-scroll" id="latest-journals-scroll" tabindex="0" aria-label="最新交易日志，可滚动查看更多">
       {% for trade in trades %}
       <article class="trade-card">
         <div class="trade-main">
@@ -78,4 +78,23 @@
     </div>
   </div>
 </section>
+<script>
+(() => {
+  const list = document.getElementById('latest-journals-scroll');
+  const cards = Array.from(list.querySelectorAll('.trade-card'));
+  if (cards.length <= 2) return;
+
+  function fitTwoCards() {
+    const styles = window.getComputedStyle(list);
+    const gap = Number.parseFloat(styles.rowGap) || 12;
+    const height = cards[0].getBoundingClientRect().height + cards[1].getBoundingClientRect().height + gap;
+    list.style.maxHeight = `${Math.ceil(height)}px`;
+    list.classList.add('is-scrollable');
+  }
+
+  fitTwoCards();
+  document.fonts?.ready?.then(fitTwoCards);
+  window.addEventListener('resize', fitTwoCards);
+})();
+</script>
 {% endblock %}

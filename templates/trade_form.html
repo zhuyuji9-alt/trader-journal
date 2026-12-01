@@ -39,7 +39,20 @@
     <label>需要改进的地方<textarea name="improvements" rows="4" placeholder="哪里偏离计划？问题出在哪里？">{{ journal.improvements }}</textarea></label>
     <label>下次行动<textarea name="next_action" rows="4" placeholder="下一次遇到类似机会，具体要怎么做？">{{ journal.next_action }}</textarea></label>
     <label>补充备注<textarea name="extra_notes" rows="4" placeholder="其他需要保留的信息。">{{ journal.extra_notes }}</textarea></label>
-    <label class="full">交易截图（JPG/PNG/WebP，最大 3 MB）<input type="file" name="screenshot" accept="image/jpeg,image/png,image/webp"><small>截图会公开显示，上传前请裁掉或遮住账号、姓名等敏感信息。{% if trade and trade.screenshot_data %} 已有截图；不重新选择则保留原图。{% endif %}</small></label>
+    <div class="full screenshot-upload">
+      <span class="screenshot-upload-label">交易截图（JPG/PNG/WebP，最大 3 MB）</span>
+      <div class="screenshot-drop-zone" id="screenshot-drop-zone" role="button" tabindex="0" aria-controls="trade-screenshot-input" aria-describedby="screenshot-upload-help">
+        <input id="trade-screenshot-input" type="file" name="screenshot" accept="image/jpeg,image/png,image/webp" hidden>
+        <span class="screenshot-drop-icon" aria-hidden="true">＋</span>
+        <strong>点击选择、拖拽或粘贴截图</strong>
+        <span>把图片拖到这里，或在页面任意位置按 Ctrl+V</span>
+        <span class="screenshot-file-status" id="screenshot-file-status" aria-live="polite">
+          {% if trade and trade.screenshot_data %}已有截图；不选择新图则保留原图{% else %}尚未选择截图{% endif %}
+        </span>
+        <img class="screenshot-upload-preview" id="screenshot-upload-preview" alt="已选择的交易截图预览" hidden>
+      </div>
+      <small id="screenshot-upload-help">截图会公开显示，上传前请裁掉或遮住账号、姓名等敏感信息。</small>
+    </div>
     <div class="full button-row"><a class="secondary-button" href="{{ url_for('dashboard') }}">取消</a><button class="primary-button" type="submit">保存交易与日志</button></div>
   </form>
 </section>
@@ -78,4 +91,117 @@
 })();
 </script>
 {% endif %}
+<script>
+(() => {
+  const input = document.getElementById('trade-screenshot-input');
+  const dropZone = document.getElementById('screenshot-drop-zone');
+  const status = document.getElementById('screenshot-file-status');
+  const preview = document.getElementById('screenshot-upload-preview');
+  const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+  const maxBytes = 3 * 1024 * 1024;
+  let previewUrl = null;
+  let dragDepth = 0;
+
+  function formatSize(bytes) {
+    return bytes < 1024 * 1024
+      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function showError(message) {
+    status.textContent = message;
+    status.classList.add('is-error');
+    dropZone.classList.add('has-error');
+  }
+
+  function showFile(file) {
+    status.textContent = `已选择：${file.name || '粘贴的截图'}（${formatSize(file.size)}）`;
+    status.classList.remove('is-error');
+    dropZone.classList.remove('has-error');
+    dropZone.classList.add('has-file');
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(file);
+    preview.src = previewUrl;
+    preview.hidden = false;
+  }
+
+  function acceptFile(file) {
+    if (!file || !allowedTypes.has(file.type)) {
+      showError('仅支持 JPG、PNG 或 WebP 图片');
+      return false;
+    }
+    if (file.size > maxBytes) {
+      showError('图片不能超过 3 MB');
+      return false;
+    }
+    return true;
+  }
+
+  function placeFile(file) {
+    if (!acceptFile(file)) return;
+    const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
+    const namedFile = file.name ? file : new File([file], `pasted-screenshot.${extension}`, { type: file.type });
+    const transfer = new DataTransfer();
+    transfer.items.add(namedFile);
+    input.files = transfer.files;
+    showFile(namedFile);
+  }
+
+  dropZone.addEventListener('click', (event) => {
+    if (event.target !== input) input.click();
+  });
+  dropZone.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      input.click();
+    }
+  });
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (!file) return;
+    if (!acceptFile(file)) {
+      input.value = '';
+      return;
+    }
+    showFile(file);
+  });
+
+  ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((eventName) => {
+    dropZone.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  });
+  dropZone.addEventListener('dragenter', () => {
+    dragDepth += 1;
+    dropZone.classList.add('is-dragging');
+  });
+  dropZone.addEventListener('dragleave', () => {
+    dragDepth -= 1;
+    if (dragDepth <= 0) {
+      dragDepth = 0;
+      dropZone.classList.remove('is-dragging');
+    }
+  });
+  dropZone.addEventListener('drop', (event) => {
+    dragDepth = 0;
+    dropZone.classList.remove('is-dragging');
+    const file = Array.from(event.dataTransfer.files).find((item) => item.type.startsWith('image/'));
+    if (file) placeFile(file);
+    else showError('请拖入一张图片');
+  });
+
+  document.addEventListener('paste', (event) => {
+    const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith('image/'));
+    if (!file) return;
+    event.preventDefault();
+    placeFile(file);
+    dropZone.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  });
+})();
+</script>
 {% endblock %}
