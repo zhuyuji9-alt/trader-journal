@@ -257,6 +257,48 @@ def test_screenshot_upload_supports_picker_drag_drop_and_paste(client):
     assert "把图片拖到这里，或在页面任意位置按 Ctrl+V" in page
 
 
+def test_existing_screenshot_can_be_removed_when_editing(client, app):
+    register(client)
+    add_trade(client)
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        trade.screenshot_name = "chart.png"
+        trade.screenshot_mime = "image/png"
+        trade.screenshot_data = b"fake-png"
+        trade_id = trade.id
+        db.session.commit()
+
+    edit_page = client.get(f"/trades/{trade_id}/edit").get_data(as_text=True)
+    assert 'id="remove-screenshot-input"' in edit_page
+    assert 'id="remove-screenshot-button"' in edit_page
+    assert "删除原截图" in edit_page
+    assert f'/screenshots/{trade_id}' in edit_page
+
+    response = client.post(
+        f"/trades/{trade_id}/edit",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": "XAUUSD",
+            "side": "BUY",
+            "open_time": "2026-11-28T09:15",
+            "close_time": "2026-11-28T10:42",
+            "volume": "0.10",
+            "entry_price": "4180.50",
+            "exit_price": "4188.20",
+            "commission": "-1.40",
+            "swap": "0",
+            "remove_screenshot": "1",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with app.app_context():
+        trade = db.session.get(Trade, trade_id)
+        assert trade.screenshot_name is None
+        assert trade.screenshot_mime is None
+        assert trade.screenshot_data is None
+
+
 def test_latest_journals_show_two_before_scrolling(client):
     page = client.get("/").get_data(as_text=True)
     assert 'id="latest-journals-scroll"' in page

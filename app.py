@@ -614,6 +614,10 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
         trade.screenshot_name = Path(screenshot.filename).name[:255]
         trade.screenshot_mime = screenshot.mimetype
         trade.screenshot_data = data
+    elif form.get("remove_screenshot") == "1":
+        trade.screenshot_name = None
+        trade.screenshot_mime = None
+        trade.screenshot_data = None
 
 
 def _calculate_manual_profit(

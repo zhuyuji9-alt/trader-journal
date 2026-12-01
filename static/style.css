@@ -339,6 +339,20 @@ input[type="file"] { color: var(--muted); }
   border: 1px solid var(--line);
   object-fit: contain;
 }
+.screenshot-upload-actions { display: flex; justify-content: flex-end; }
+.screenshot-remove-button {
+  padding: 9px 13px;
+  border: 1px solid #70404a;
+  background: transparent;
+  color: #ff9baa;
+  cursor: pointer;
+}
+.screenshot-remove-button:hover,
+.screenshot-remove-button:focus-visible {
+  border-color: #ff9baa;
+  background: rgba(255, 155, 170, .08);
+  outline: none;
+}
 
 .trade-detail-header {
   display: flex;

@@ -41,7 +41,8 @@
     <label>补充备注<textarea name="extra_notes" rows="4" placeholder="其他需要保留的信息。">{{ journal.extra_notes }}</textarea></label>
     <div class="full screenshot-upload">
       <span class="screenshot-upload-label">交易截图（JPG/PNG/WebP，最大 3 MB）</span>
-      <div class="screenshot-drop-zone" id="screenshot-drop-zone" role="button" tabindex="0" aria-controls="trade-screenshot-input" aria-describedby="screenshot-upload-help">
+      <input id="remove-screenshot-input" type="hidden" name="remove_screenshot" value="0">
+      <div class="screenshot-drop-zone" id="screenshot-drop-zone" role="button" tabindex="0" aria-controls="trade-screenshot-input" aria-describedby="screenshot-upload-help" data-has-existing="{{ 'true' if trade and trade.screenshot_data else 'false' }}">
         <input id="trade-screenshot-input" type="file" name="screenshot" accept="image/jpeg,image/png,image/webp" hidden>
         <span class="screenshot-drop-icon" aria-hidden="true">＋</span>
         <strong>点击选择、拖拽或粘贴截图</strong>
@@ -49,7 +50,10 @@
         <span class="screenshot-file-status" id="screenshot-file-status" aria-live="polite">
           {% if trade and trade.screenshot_data %}已有截图；不选择新图则保留原图{% else %}尚未选择截图{% endif %}
         </span>
-        <img class="screenshot-upload-preview" id="screenshot-upload-preview" alt="已选择的交易截图预览" hidden>
+        <img class="screenshot-upload-preview" id="screenshot-upload-preview" alt="交易截图预览"{% if trade and trade.screenshot_data %} src="{{ url_for('screenshot', trade_id=trade.id) }}" data-existing-src="{{ url_for('screenshot', trade_id=trade.id) }}"{% else %} data-existing-src="" hidden{% endif %}>
+      </div>
+      <div class="screenshot-upload-actions">
+        <button class="screenshot-remove-button" id="remove-screenshot-button" type="button"{% if not trade or not trade.screenshot_data %} hidden{% endif %}>删除原截图</button>
       </div>
       <small id="screenshot-upload-help">截图会公开显示，上传前请裁掉或遮住账号、姓名等敏感信息。</small>
     </div>
@@ -97,8 +101,11 @@
   const dropZone = document.getElementById('screenshot-drop-zone');
   const status = document.getElementById('screenshot-file-status');
   const preview = document.getElementById('screenshot-upload-preview');
+  const removeInput = document.getElementById('remove-screenshot-input');
+  const removeButton = document.getElementById('remove-screenshot-button');
   const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
   const maxBytes = 3 * 1024 * 1024;
+  const existingPreviewSrc = preview.dataset.existingSrc || '';
   let previewUrl = null;
   let dragDepth = 0;
 
@@ -115,6 +122,7 @@
   }
 
   function showFile(file) {
+    removeInput.value = '0';
     status.textContent = `已选择：${file.name || '粘贴的截图'}（${formatSize(file.size)}）`;
     status.classList.remove('is-error');
     dropZone.classList.remove('has-error');
@@ -123,6 +131,28 @@
     previewUrl = URL.createObjectURL(file);
     preview.src = previewUrl;
     preview.hidden = false;
+    removeButton.textContent = '移除所选截图';
+    removeButton.hidden = false;
+  }
+
+  function clearNewFile() {
+    input.value = '';
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+    dropZone.classList.remove('has-file', 'has-error');
+    status.classList.remove('is-error');
+    if (existingPreviewSrc && removeInput.value !== '1') {
+      preview.src = existingPreviewSrc;
+      preview.hidden = false;
+      status.textContent = '已有截图；不选择新图则保留原图';
+      removeButton.textContent = '删除原截图';
+      removeButton.hidden = false;
+      return;
+    }
+    preview.removeAttribute('src');
+    preview.hidden = true;
+    status.textContent = '尚未选择截图';
+    removeButton.hidden = true;
   }
 
   function acceptFile(file) {
@@ -164,6 +194,27 @@
       return;
     }
     showFile(file);
+  });
+
+  removeButton.addEventListener('click', () => {
+    if (input.files.length) {
+      clearNewFile();
+      return;
+    }
+    if (!existingPreviewSrc) return;
+    if (removeInput.value === '1') {
+      removeInput.value = '0';
+      preview.src = existingPreviewSrc;
+      preview.hidden = false;
+      status.textContent = '已有截图；不选择新图则保留原图';
+      removeButton.textContent = '删除原截图';
+      return;
+    }
+    removeInput.value = '1';
+    preview.removeAttribute('src');
+    preview.hidden = true;
+    status.textContent = '原截图将在保存后删除';
+    removeButton.textContent = '撤销删除';
   });
 
   ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((eventName) => {
