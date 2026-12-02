@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+
+{% block title %}问题反馈 · 交易者公开日志{% endblock %}
+
+{% block content %}
+<section class="form-card feedback-card">
+  <p class="eyebrow">FEEDBACK</p>
+  <h1>问题反馈</h1>
+  <p>遇到问题或有功能建议，都可以在这里告诉站长。填写后会打开你设备上的邮箱应用，并自动整理好邮件内容。</p>
+
+  <div class="feedback-email-box">
+    <div>
+      <small>站长邮箱</small>
+      <a href="mailto:{{ feedback_email }}">{{ feedback_email }}</a>
+    </div>
+    <button class="secondary-button" id="copy-feedback-email" type="button">复制邮箱</button>
+  </div>
+
+  <form class="stack-form" id="feedback-form">
+    <label>
+      问题类型
+      <select id="feedback-category" required>
+        <option value="功能问题">功能问题</option>
+        <option value="数据或盈亏计算">数据或盈亏计算</option>
+        <option value="页面显示">页面显示</option>
+        <option value="账号登录">账号登录</option>
+        <option value="功能建议">功能建议</option>
+        <option value="其他">其他</option>
+      </select>
+    </label>
+
+    <label>
+      简短标题
+      <input id="feedback-title" type="text" maxlength="80" placeholder="例如：手机上截图无法放大">
+    </label>
+
+    <label>
+      问题描述
+      <textarea id="feedback-details" rows="7" maxlength="3000" required placeholder="请写清楚出现了什么问题、你做了什么操作；如果方便，也可以在邮件中附上截图。"></textarea>
+    </label>
+
+    <label>
+      联系方式（选填）
+      <input id="feedback-contact" type="text" maxlength="120" placeholder="QQ、微信或其他联系方式">
+    </label>
+
+    <div class="feedback-actions">
+      <button class="primary-button" type="submit">打开邮箱发送</button>
+      <span>最后一步会在你的邮箱应用中完成发送。</span>
+    </div>
+  </form>
+</section>
+
+<script>
+  (() => {
+    const email = {{ feedback_email|tojson }};
+    const form = document.getElementById("feedback-form");
+    const copyButton = document.getElementById("copy-feedback-email");
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const category = document.getElementById("feedback-category").value;
+      const title = document.getElementById("feedback-title").value.trim() || "问题反馈";
+      const details = document.getElementById("feedback-details").value.trim();
+      const contact = document.getElementById("feedback-contact").value.trim() || "未填写";
+      const subject = `[交易日志反馈][${category}] ${title}`;
+      const body = [
+        `问题类型：${category}`,
+        `简短标题：${title}`,
+        "",
+        "问题描述：",
+        details,
+        "",
+        `联系方式：${contact}`,
+        `网站地址：${window.location.origin}`,
+      ].join("\n");
+
+      window.location.href = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    });
+
+    copyButton.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(email);
+        const originalText = copyButton.textContent;
+        copyButton.textContent = "已复制";
+        window.setTimeout(() => { copyButton.textContent = originalText; }, 1800);
+      } catch (error) {
+        window.location.href = `mailto:${email}`;
+      }
+    });
+  })();
+</script>
+{% endblock %}

@@ -65,6 +65,21 @@ def logout(client):
     )
 
 
+def test_feedback_page_links_to_owner_email(client):
+    response = client.get("/feedback")
+
+    assert response.status_code == 200
+    page = response.get_data(as_text=True)
+    assert "问题反馈" in page
+    assert "1936027747@qq.com" in page
+    assert 'href="mailto:1936027747@qq.com"' in page
+    assert 'id="feedback-form"' in page
+    assert "encodeURIComponent" in page
+
+    home = client.get("/").get_data(as_text=True)
+    assert 'href="/feedback"' in home
+
+
 def add_trade(
     client,
     *,

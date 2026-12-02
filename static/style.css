@@ -58,7 +58,19 @@ button, input, select, textarea { font: inherit; }
 .link-button { border: 0; background: none; color: var(--muted); cursor: pointer; }
 
 .page-shell { width: min(1200px, calc(100% - 40px)); margin: 0 auto; padding: 62px 0 100px; }
-footer { border-top: 1px solid var(--line); padding: 30px; color: #606b75; text-align: center; font-size: 12px; }
+footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+  padding: 30px;
+  color: #606b75;
+  text-align: center;
+  font-size: 12px;
+}
+.footer-feedback-link { color: var(--gold); }
+.footer-feedback-link:hover { color: var(--text); }
 
 .eyebrow {
   margin: 0 0 10px;
@@ -273,6 +285,23 @@ td.actions a, td.actions button { border: 0; background: none; color: var(--gold
 .auth-switch { margin-top: 24px; text-align: center; }
 .auth-switch a { color: var(--gold); }
 .stack-form { display: grid; gap: 20px; margin-top: 28px; }
+.feedback-card { max-width: 780px; }
+.feedback-email-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  margin-top: 28px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  background: #0b0e12;
+}
+.feedback-email-box small,
+.feedback-email-box a { display: block; }
+.feedback-email-box small { color: var(--muted); }
+.feedback-email-box a { margin-top: 4px; color: var(--gold); font-size: 17px; font-weight: 750; }
+.feedback-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+.feedback-actions span { color: var(--muted); font-size: 12px; }
 .grid-form { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 28px; }
 .full { grid-column: 1 / -1; }
 .form-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 10px; padding-top: 22px; border-top: 1px solid var(--line); }
@@ -506,4 +535,7 @@ body.modal-open { overflow: hidden; }
   .screenshot-drop-zone { min-height: 165px; padding: 20px 14px; }
   .partial-close-row { grid-template-columns: 1fr; }
   .partial-close-number, .partial-close-row label:nth-of-type(3) { grid-column: auto; }
+  .feedback-email-box { align-items: stretch; flex-direction: column; }
+  .feedback-email-box .secondary-button { width: 100%; }
+  footer { flex-direction: column; gap: 7px; }
 }

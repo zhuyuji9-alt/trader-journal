@@ -16,6 +16,7 @@
     <nav>
       <a href="{{ url_for('index') }}">动态</a>
       <a href="{{ url_for('leaderboard') }}">排行榜</a>
+      <a href="{{ url_for('feedback') }}">问题反馈</a>
       {% if current_user %}
         <a href="{{ url_for('profile', username=current_user.username) }}">我的主页</a>
         <a class="nav-cta" href="{{ url_for('dashboard') }}">记录交易</a>
@@ -35,6 +36,9 @@
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
-  <footer>真实记录 · 独立复盘 · 敬畏风险</footer>
+  <footer>
+    <span>真实记录 · 独立复盘 · 敬畏风险</span>
+    <a class="footer-feedback-link" href="{{ url_for('feedback') }}">问题反馈</a>
+  </footer>
 </body>
 </html>

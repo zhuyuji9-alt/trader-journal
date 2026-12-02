@@ -49,6 +49,7 @@ db = SQLAlchemy()
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
+FEEDBACK_EMAIL = "1936027747@qq.com"
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{2,24}$")
 SYMBOL_CHOICES = (
     ("XAUUSD", "XAUUSD / 黄金"),
@@ -232,6 +233,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "jpy_quoted_symbols": sorted(JPY_QUOTED_SYMBOLS),
             "local_today": local_now.strftime("%Y-%m-%d"),
             "local_time": local_now.strftime("%H:%M"),
+            "feedback_email": FEEDBACK_EMAIL,
         }
 
     @app.template_filter("money")
@@ -324,6 +326,10 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.get("/leaderboard")
     def leaderboard():
         return render_template("leaderboard.html", leaderboard=_ranked_users())
+
+    @app.get("/feedback")
+    def feedback():
+        return render_template("feedback.html")
 
     @app.get("/traders/<username>")
     def profile(username: str):
