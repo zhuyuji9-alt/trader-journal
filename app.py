@@ -49,6 +49,8 @@ db = SQLAlchemy()
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
+MAX_SCREENSHOT_COUNT = 6
+MAX_SCREENSHOTS_TOTAL_BYTES = 12 * 1024 * 1024
 FEEDBACK_EMAIL = "1936027747@qq.com"
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{2,24}$")
 SYMBOL_CHOICES = (
@@ -141,6 +143,11 @@ class Trade(db.Model):
         cascade="all, delete-orphan",
         order_by="TradePartialClose.sequence",
     )
+    screenshots: Mapped[list["TradeScreenshot"]] = relationship(
+        back_populates="trade",
+        cascade="all, delete-orphan",
+        order_by="TradeScreenshot.sequence, TradeScreenshot.id",
+    )
 
     @property
     def net_profit(self) -> Decimal:
@@ -158,6 +165,23 @@ class Trade(db.Model):
     @property
     def remaining_volume(self) -> Decimal:
         return max((self.volume or Decimal("0")) - self.closed_volume, Decimal("0"))
+
+
+class TradeScreenshot(db.Model):
+    __tablename__ = "trade_screenshot"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trade_id: Mapped[int] = mapped_column(
+        ForeignKey("trade.id"), nullable=False, index=True
+    )
+    sequence: Mapped[int] = mapped_column(default=0, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    trade: Mapped[Trade] = relationship(back_populates="screenshots")
 
 
 class TradePartialClose(db.Model):
@@ -197,7 +221,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
         SQLALCHEMY_DATABASE_URI=_database_url(),
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
-        MAX_CONTENT_LENGTH=12 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=16 * 1024 * 1024,
     )
     if test_config:
         app.config.update(test_config)
@@ -371,7 +395,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         if request.method == "POST":
             trade = Trade(user_id=g.user.id)
             try:
-                _populate_trade(trade, request.form, request.files.get("screenshot"))
+                _populate_trade(trade, request.form, request.files.getlist("screenshots"))
                 db.session.add(trade)
                 db.session.commit()
             except ValueError as exc:
@@ -405,7 +429,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         trade = _owned_trade_or_404(trade_id, g.user.id)
         if request.method == "POST":
             try:
-                _populate_trade(trade, request.form, request.files.get("screenshot"))
+                _populate_trade(trade, request.form, request.files.getlist("screenshots"))
                 db.session.commit()
             except ValueError as exc:
                 db.session.rollback()
@@ -454,15 +478,15 @@ def create_app(test_config: dict | None = None) -> Flask:
             return redirect(url_for("dashboard"))
         return render_template("import.html")
 
-    @app.get("/screenshots/<int:trade_id>")
-    def screenshot(trade_id: int):
-        trade = db.get_or_404(Trade, trade_id)
-        if trade.user.is_admin or not trade.screenshot_data or not trade.screenshot_mime:
+    @app.get("/screenshots/<int:screenshot_id>")
+    def screenshot(screenshot_id: int):
+        stored = db.get_or_404(TradeScreenshot, screenshot_id)
+        if stored.trade.user.is_admin:
             abort(404)
         return send_file(
-            io.BytesIO(trade.screenshot_data),
-            mimetype=trade.screenshot_mime,
-            download_name=trade.screenshot_name or f"trade-{trade.id}",
+            io.BytesIO(stored.data),
+            mimetype=stored.mime,
+            download_name=stored.name,
             max_age=3600,
         )
 
@@ -524,6 +548,28 @@ def _ensure_schema_and_admin() -> None:
         update(Trade).where(Trade.user_id.is_(None)).values(user_id=admin.id)
     )
     db.session.commit()
+
+    legacy_trades = db.session.scalars(
+        select(Trade).where(
+            Trade.screenshot_data.is_not(None),
+            Trade.screenshot_mime.is_not(None),
+        )
+    ).all()
+    for trade in legacy_trades:
+        if not trade.screenshots:
+            trade.screenshots.append(
+                TradeScreenshot(
+                    sequence=1,
+                    name=trade.screenshot_name or f"trade-{trade.id}",
+                    mime=trade.screenshot_mime,
+                    data=trade.screenshot_data,
+                )
+            )
+        trade.screenshot_name = None
+        trade.screenshot_mime = None
+        trade.screenshot_data = None
+    if legacy_trades:
+        db.session.commit()
 
 
 def _normalize_username(value: str) -> str:
@@ -633,7 +679,7 @@ def _community_stats() -> dict:
     }
 
 
-def _populate_trade(trade: Trade, form, screenshot) -> None:
+def _populate_trade(trade: Trade, form, screenshots) -> None:
     imported_trade = trade.source == "mt5_csv"
     symbol = form.get("symbol", "").strip().upper()
     if not symbol:
@@ -641,7 +687,7 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
     symbol = symbol[:32]
     side = _normalize_side(form.get("side", ""))
     open_time = _parse_trade_open_time(form)
-    close_time = _parse_datetime(form.get("close_time", ""), required=False)
+    close_time = _parse_trade_close_time(form)
     volume = _parse_decimal(form.get("volume", "0"), "手数")
     entry_price = _parse_optional_decimal(form.get("entry_price", ""), "入场价")
     exit_price = _parse_optional_decimal(form.get("exit_price", ""), "出场价")
@@ -697,19 +743,46 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
             for index, value in enumerate(partial_close_values, start=1)
         ]
 
-    if screenshot and screenshot.filename:
-        data = screenshot.read(MAX_SCREENSHOT_BYTES + 1)
-        if screenshot.mimetype not in ALLOWED_IMAGE_TYPES:
+    removal_ids = {
+        int(value)
+        for value in form.getlist("remove_screenshot_ids")
+        if value.isdigit()
+    }
+    if removal_ids:
+        trade.screenshots = [
+            stored for stored in trade.screenshots if stored.id not in removal_ids
+        ]
+
+    uploaded_files = [upload for upload in screenshots if upload and upload.filename]
+    if len(trade.screenshots) + len(uploaded_files) > MAX_SCREENSHOT_COUNT:
+        raise ValueError(f"每笔交易最多保存 {MAX_SCREENSHOT_COUNT} 张截图。")
+
+    stored_total = sum(len(stored.data) for stored in trade.screenshots)
+    prepared_uploads = []
+    for upload in uploaded_files:
+        data = upload.read(MAX_SCREENSHOT_BYTES + 1)
+        if upload.mimetype not in ALLOWED_IMAGE_TYPES:
             raise ValueError("截图仅支持 JPG、PNG 或 WebP。")
         if len(data) > MAX_SCREENSHOT_BYTES:
-            raise ValueError("截图不能超过 3 MB。")
-        trade.screenshot_name = Path(screenshot.filename).name[:255]
-        trade.screenshot_mime = screenshot.mimetype
-        trade.screenshot_data = data
-    elif form.get("remove_screenshot") == "1":
-        trade.screenshot_name = None
-        trade.screenshot_mime = None
-        trade.screenshot_data = None
+            raise ValueError("每张截图不能超过 3 MB。")
+        prepared_uploads.append((upload, data))
+        stored_total += len(data)
+    if stored_total > MAX_SCREENSHOTS_TOTAL_BYTES:
+        raise ValueError("一笔交易的全部截图合计不能超过 12 MB。")
+
+    next_sequence = max(
+        (stored.sequence or 0 for stored in trade.screenshots), default=0
+    ) + 1
+    for upload, data in prepared_uploads:
+        trade.screenshots.append(
+            TradeScreenshot(
+                sequence=next_sequence,
+                name=Path(upload.filename).name[:255],
+                mime=upload.mimetype,
+                data=data,
+            )
+        )
+        next_sequence += 1
 
 
 def _calculate_manual_profit(
@@ -778,6 +851,16 @@ def _parse_trade_open_time(form) -> datetime:
     if not clock_value:
         return _parse_datetime(form.get("open_time", ""), required=True)
     date_value = (form.get("open_date", "") or "").strip()
+    if not date_value:
+        date_value = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+    return _parse_datetime(f"{date_value}T{clock_value}", required=True)
+
+
+def _parse_trade_close_time(form) -> datetime | None:
+    clock_value = (form.get("close_time_clock", "") or "").strip()
+    if not clock_value:
+        return _parse_datetime(form.get("close_time", ""), required=False)
+    date_value = (form.get("close_date", "") or "").strip()
     if not date_value:
         date_value = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
     return _parse_datetime(f"{date_value}T{clock_value}", required=True)

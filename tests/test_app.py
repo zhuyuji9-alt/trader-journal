@@ -7,7 +7,7 @@ import pytest
 
 os.environ["ADMIN_PASSWORD"] = "test-password"
 
-from app import Trade, User, create_app, db
+from app import Trade, TradeScreenshot, User, create_app, db
 
 
 @pytest.fixture()
@@ -245,6 +245,8 @@ def test_multiple_partial_closes_are_added_to_total_profit(client, app):
     register(client)
     form_page = client.get("/trades/new").get_data(as_text=True)
     assert 'name="open_time_clock"' in form_page
+    assert 'name="close_time_clock"' in form_page
+    assert 'name="close_date"' in form_page
     assert "默认当天" in form_page
     assert "添加一次减仓" in form_page
 
@@ -256,6 +258,8 @@ def test_multiple_partial_closes_are_added_to_total_profit(client, app):
             "side": "BUY",
             "open_date": "2026-12-02",
             "open_time_clock": "09:15",
+            "close_date": "2026-12-02",
+            "close_time_clock": "",
             "volume": "0.10",
             "entry_price": "3600",
             "exit_price": "",
@@ -308,14 +312,43 @@ def test_partial_close_volume_cannot_exceed_open_volume(client):
     assert "全部减仓手数之和不能超过开仓总手数" in response.get_data(as_text=True)
 
 
+def test_close_time_uses_today_style_date_and_clock_fields(client, app):
+    register(client)
+    response = client.post(
+        "/trades/new",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": "XAUUSD",
+            "side": "SELL",
+            "open_date": "2026-12-02",
+            "open_time_clock": "09:15",
+            "close_date": "2026-12-02",
+            "close_time_clock": "10:42",
+            "volume": "0.10",
+            "entry_price": "3600",
+            "exit_price": "3598",
+            "commission": "0",
+            "swap": "0",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        assert trade.close_time.strftime("%Y-%m-%d %H:%M") == "2026-12-02 10:42"
+
+
 def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
     register(client)
     add_trade(client)
     with app.app_context():
         trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
-        trade.screenshot_name = "chart.png"
-        trade.screenshot_mime = "image/png"
-        trade.screenshot_data = b"fake-png-for-template-test"
+        trade.screenshots.extend(
+            [
+                TradeScreenshot(sequence=1, name="chart-1.png", mime="image/png", data=b"fake-png-one"),
+                TradeScreenshot(sequence=2, name="chart-2.png", mime="image/png", data=b"fake-png-two"),
+            ]
+        )
         trade_id = trade.id
         db.session.commit()
 
@@ -323,6 +356,9 @@ def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
     assert 'id="screenshot-viewer"' in detail
     assert 'id="screenshot-zoom-in"' in detail
     assert 'id="screenshot-zoom-out"' in detail
+    assert 'id="screenshot-previous"' in detail
+    assert 'id="screenshot-next"' in detail
+    assert "查看全部截图（2）" in detail
     assert "放大后按住图片拖动" in detail
     assert "stage.addEventListener('pointerdown'" in detail
     assert "stage.scrollLeft = dragStartScrollLeft" in detail
@@ -334,11 +370,51 @@ def test_screenshot_upload_supports_picker_drag_drop_and_paste(client):
     page = client.get("/trades/new").get_data(as_text=True)
     assert 'id="screenshot-drop-zone"' in page
     assert 'id="trade-screenshot-input"' in page
+    assert 'name="screenshots"' in page
+    assert "multiple" in page
     assert 'accept="image/jpeg,image/png,image/webp"' in page
     assert "dropZone.addEventListener('drop'" in page
     assert "document.addEventListener('paste'" in page
+    assert "selectedFiles = selectedFiles.concat(validFiles)" in page
     assert "input.files = transfer.files" in page
-    assert "把图片拖到这里，或在页面任意位置按 Ctrl+V" in page
+    assert "每次 Ctrl+V 都会继续添加，不会覆盖前一张" in page
+
+
+def test_multiple_screenshots_are_saved_without_overwriting(client, app):
+    register(client)
+    response = client.post(
+        "/trades/new",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": "XAUUSD",
+            "side": "BUY",
+            "open_date": "2026-12-02",
+            "open_time_clock": "09:15",
+            "volume": "0.10",
+            "entry_price": "3600",
+            "exit_price": "3601",
+            "commission": "0",
+            "swap": "0",
+            "screenshots": [
+                (io.BytesIO(b"first-image"), "first.png", "image/png"),
+                (io.BytesIO(b"second-image"), "second.png", "image/png"),
+            ],
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        trade_id = trade.id
+        assert [stored.name for stored in trade.screenshots] == ["first.png", "second.png"]
+        screenshot_ids = [stored.id for stored in trade.screenshots]
+
+    detail = client.get(f"/trades/{trade_id}").get_data(as_text=True)
+    assert "查看全部截图（2）" in detail
+    for screenshot_id in screenshot_ids:
+        assert f'/screenshots/{screenshot_id}' in detail
 
 
 def test_existing_screenshot_can_be_removed_when_editing(client, app):
@@ -346,17 +422,22 @@ def test_existing_screenshot_can_be_removed_when_editing(client, app):
     add_trade(client)
     with app.app_context():
         trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
-        trade.screenshot_name = "chart.png"
-        trade.screenshot_mime = "image/png"
-        trade.screenshot_data = b"fake-png"
+        trade.screenshots.extend(
+            [
+                TradeScreenshot(sequence=1, name="keep.png", mime="image/png", data=b"keep"),
+                TradeScreenshot(sequence=2, name="remove.png", mime="image/png", data=b"remove"),
+            ]
+        )
         trade_id = trade.id
         db.session.commit()
+        keep_id, remove_id = [stored.id for stored in trade.screenshots]
 
     edit_page = client.get(f"/trades/{trade_id}/edit").get_data(as_text=True)
-    assert 'id="remove-screenshot-input"' in edit_page
-    assert 'id="remove-screenshot-button"' in edit_page
-    assert "删除原截图" in edit_page
-    assert f'/screenshots/{trade_id}' in edit_page
+    assert 'id="removed-screenshot-inputs"' in edit_page
+    assert 'data-remove-screenshot' in edit_page
+    assert "可逐张删除" in edit_page
+    assert f'/screenshots/{keep_id}' in edit_page
+    assert f'/screenshots/{remove_id}' in edit_page
 
     response = client.post(
         f"/trades/{trade_id}/edit",
@@ -371,16 +452,14 @@ def test_existing_screenshot_can_be_removed_when_editing(client, app):
             "exit_price": "4188.20",
             "commission": "-1.40",
             "swap": "0",
-            "remove_screenshot": "1",
+            "remove_screenshot_ids": str(remove_id),
         },
         follow_redirects=True,
     )
     assert response.status_code == 200
     with app.app_context():
         trade = db.session.get(Trade, trade_id)
-        assert trade.screenshot_name is None
-        assert trade.screenshot_mime is None
-        assert trade.screenshot_data is None
+        assert [stored.id for stored in trade.screenshots] == [keep_id]
 
 
 def test_latest_journals_show_two_before_scrolling(client):
@@ -476,9 +555,11 @@ def test_legacy_trade_schema_is_migrated_and_backfilled(tmp_path):
             created_at DATETIME
         );
         INSERT INTO trade (
-            id, open_time, symbol, side, volume, profit, commission, swap, notes, source
+            id, open_time, symbol, side, volume, profit, commission, swap, notes, source,
+            screenshot_name, screenshot_mime, screenshot_data
         ) VALUES (
-            1, '2026-11-28 09:15:00', 'XAUUSD', 'BUY', 0.1, 12, -1, 0, '旧日志', 'manual'
+            1, '2026-11-28 09:15:00', 'XAUUSD', 'BUY', 0.1, 12, -1, 0, '旧日志', 'manual',
+            'legacy.png', 'image/png', X'89504E47'
         );
         """
     )
@@ -496,3 +577,6 @@ def test_legacy_trade_schema_is_migrated_and_backfilled(tmp_path):
         trade = db.session.get(Trade, 1)
         assert trade.user.username == "admin"
         assert trade.notes == "旧日志"
+        assert len(trade.screenshots) == 1
+        assert trade.screenshots[0].name == "legacy.png"
+        assert trade.screenshot_data is None

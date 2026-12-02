@@ -391,14 +391,23 @@ input[type="file"] { color: var(--muted); }
 .screenshot-drop-zone strong { color: var(--text); font-size: 16px; }
 .screenshot-file-status { color: var(--gold); font-size: 12px; }
 .screenshot-file-status.is-error { color: #ff9baa; }
-.screenshot-upload-preview {
-  max-width: min(100%, 520px);
-  max-height: 260px;
-  margin-top: 8px;
-  border: 1px solid var(--line);
-  object-fit: contain;
+.screenshot-preview-grid,
+.trade-screenshot-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
 }
-.screenshot-upload-actions { display: flex; justify-content: flex-end; }
+.screenshot-preview-card {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: #0b0e12;
+  transition: opacity .16s ease, border-color .16s ease;
+}
+.screenshot-preview-card.is-removed { border-color: #70404a; opacity: .42; }
+.screenshot-preview-card img { display: block; width: 100%; height: 150px; object-fit: contain; background: #030405; }
+.screenshot-preview-card figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px; }
+.screenshot-preview-card figcaption span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .screenshot-remove-button {
   padding: 9px 13px;
   border: 1px solid #70404a;
@@ -432,6 +441,20 @@ input[type="file"] { color: var(--muted); }
 .journal-card { padding: 34px; border: 1px solid var(--line); background: var(--panel); }
 .journal-card h2 { margin-top: 0; font-size: 30px; }
 .journal-body { margin: 24px 0; color: #cbd3db; white-space: pre-wrap; }
+.trade-screenshot-gallery { margin: 22px 0 14px; }
+.trade-screenshot-thumb {
+  position: relative;
+  min-height: 150px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #030405;
+  cursor: pointer;
+}
+.trade-screenshot-thumb:hover,
+.trade-screenshot-thumb:focus-visible { border-color: var(--gold); outline: none; }
+.trade-screenshot-thumb img { display: block; width: 100%; height: 170px; object-fit: cover; }
+.trade-screenshot-thumb span { position: absolute; right: 8px; bottom: 8px; padding: 3px 8px; background: rgba(3, 4, 5, .84); color: var(--gold); font-size: 11px; }
 .detail-actions { margin-top: 22px; }
 
 body.modal-open { overflow: hidden; }
@@ -456,7 +479,7 @@ body.modal-open { overflow: hidden; }
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
-.screenshot-viewer-toolbar { display: flex; align-items: center; gap: 8px; }
+.screenshot-viewer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .screenshot-viewer-toolbar button {
   min-width: 38px;
   height: 36px;
@@ -470,6 +493,7 @@ body.modal-open { overflow: hidden; }
 .screenshot-viewer-toolbar button:disabled { opacity: .4; cursor: not-allowed; }
 .screenshot-viewer-toolbar .screenshot-close { margin-left: 8px; border-color: #70404a; font-size: 22px; }
 #screenshot-zoom-level { min-width: 50px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+#screenshot-position { min-width: 48px; color: var(--gold); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .screenshot-stage {
   overflow: auto;
   min-height: 0;

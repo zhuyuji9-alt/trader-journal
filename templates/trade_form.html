@@ -29,7 +29,17 @@
         <label for="open-date">开仓日期<input id="open-date" type="date" name="open_date" required value="{{ open_date_value }}"></label>
       </details>
     </div>
-    <label>平仓时间<input type="datetime-local" name="close_time" value="{{ trade.close_time.strftime('%Y-%m-%dT%H:%M') if trade and trade.close_time else request.form.get('close_time', '') }}"></label>
+    {% set close_date_value = request.form.get('close_date', trade.close_time.strftime('%Y-%m-%d') if trade and trade.close_time else local_today) %}
+    {% set close_clock_value = request.form.get('close_time_clock', trade.close_time.strftime('%H:%M') if trade and trade.close_time else '') %}
+    <div class="form-field">
+      <label for="close-time-clock">平仓时间（默认当天）</label>
+      <input id="close-time-clock" type="time" name="close_time_clock" value="{{ close_clock_value }}">
+      <small>留空表示持仓中。当前日期：<span id="close-date-label">{{ close_date_value }}</span></small>
+      <details class="date-override">
+        <summary>不是当天？更改日期</summary>
+        <label for="close-date">平仓日期<input id="close-date" type="date" name="close_date" value="{{ close_date_value }}"></label>
+      </details>
+    </div>
     <label>手数<input type="number" step="0.0001" name="volume" value="{{ trade.volume if trade else request.form.get('volume', '0.01') }}"></label>
     <label>入场价<input type="number" step="any" name="entry_price" value="{{ trade.entry_price if trade and trade.entry_price is not none else request.form.get('entry_price', '') }}"></label>
     <label>剩余仓位最终出场价<input type="number" step="any" name="exit_price" value="{{ trade.exit_price if trade and trade.exit_price is not none else request.form.get('exit_price', '') }}"><small>没有剩余仓位或仍在持仓时可以留空。</small></label>
@@ -79,23 +89,31 @@
     <label>需要改进的地方<textarea name="improvements" rows="4" placeholder="哪里偏离计划？问题出在哪里？">{{ journal.improvements }}</textarea></label>
     <label>下次行动<textarea name="next_action" rows="4" placeholder="下一次遇到类似机会，具体要怎么做？">{{ journal.next_action }}</textarea></label>
     <label>补充备注<textarea name="extra_notes" rows="4" placeholder="其他需要保留的信息。">{{ journal.extra_notes }}</textarea></label>
+    {% set existing_screenshots = trade.screenshots if trade else [] %}
     <div class="full screenshot-upload">
-      <span class="screenshot-upload-label">交易截图（JPG/PNG/WebP，最大 3 MB）</span>
-      <input id="remove-screenshot-input" type="hidden" name="remove_screenshot" value="0">
-      <div class="screenshot-drop-zone" id="screenshot-drop-zone" role="button" tabindex="0" aria-controls="trade-screenshot-input" aria-describedby="screenshot-upload-help" data-has-existing="{{ 'true' if trade and trade.screenshot_data else 'false' }}">
-        <input id="trade-screenshot-input" type="file" name="screenshot" accept="image/jpeg,image/png,image/webp" hidden>
+      <span class="screenshot-upload-label">交易截图（最多 6 张；每张最大 3 MB）</span>
+      <div id="removed-screenshot-inputs"></div>
+      <div class="screenshot-drop-zone" id="screenshot-drop-zone" role="button" tabindex="0" aria-controls="trade-screenshot-input" aria-describedby="screenshot-upload-help">
+        <input id="trade-screenshot-input" type="file" name="screenshots" accept="image/jpeg,image/png,image/webp" multiple hidden>
         <span class="screenshot-drop-icon" aria-hidden="true">＋</span>
-        <strong>点击选择、拖拽或粘贴截图</strong>
-        <span>把图片拖到这里，或在页面任意位置按 Ctrl+V</span>
+        <strong>点击选择、拖拽或连续粘贴截图</strong>
+        <span>每次 Ctrl+V 都会继续添加，不会覆盖前一张</span>
         <span class="screenshot-file-status" id="screenshot-file-status" aria-live="polite">
-          {% if trade and trade.screenshot_data %}已有截图；不选择新图则保留原图{% else %}尚未选择截图{% endif %}
+          {% if existing_screenshots %}已有 {{ existing_screenshots|length }} 张截图{% else %}尚未选择截图{% endif %}
         </span>
-        <img class="screenshot-upload-preview" id="screenshot-upload-preview" alt="交易截图预览"{% if trade and trade.screenshot_data %} src="{{ url_for('screenshot', trade_id=trade.id) }}" data-existing-src="{{ url_for('screenshot', trade_id=trade.id) }}"{% else %} data-existing-src="" hidden{% endif %}>
       </div>
-      <div class="screenshot-upload-actions">
-        <button class="screenshot-remove-button" id="remove-screenshot-button" type="button"{% if not trade or not trade.screenshot_data %} hidden{% endif %}>删除原截图</button>
+      <div class="screenshot-preview-grid" id="screenshot-preview-list"{% if not existing_screenshots %} hidden{% endif %}>
+        {% for stored in existing_screenshots %}
+        <figure class="screenshot-preview-card" data-existing-screenshot="{{ stored.id }}">
+          <img src="{{ url_for('screenshot', screenshot_id=stored.id) }}" alt="原有交易截图 {{ loop.index }}">
+          <figcaption>
+            <span>已保存截图 {{ loop.index }}</span>
+            <button class="screenshot-remove-button" type="button" data-remove-screenshot="{{ stored.id }}">删除</button>
+          </figcaption>
+        </figure>
+        {% endfor %}
       </div>
-      <small id="screenshot-upload-help">截图会公开显示，上传前请裁掉或遮住账号、姓名等敏感信息。</small>
+      <small id="screenshot-upload-help">截图会公开显示；可逐张删除。上传前请裁掉或遮住账号、姓名等敏感信息。</small>
     </div>
     <div class="full button-row"><a class="secondary-button" href="{{ url_for('dashboard') }}">取消</a><button class="primary-button" type="submit">保存交易与日志</button></div>
   </form>
@@ -192,9 +210,10 @@
 (() => {
   const openDate = document.getElementById('open-date');
   const openDateLabel = document.getElementById('open-date-label');
-  openDate.addEventListener('input', () => {
-    openDateLabel.textContent = openDate.value;
-  });
+  const closeDate = document.getElementById('close-date');
+  const closeDateLabel = document.getElementById('close-date-label');
+  openDate.addEventListener('input', () => { openDateLabel.textContent = openDate.value; });
+  closeDate.addEventListener('input', () => { closeDateLabel.textContent = closeDate.value; });
 })();
 </script>
 <script>
@@ -202,13 +221,15 @@
   const input = document.getElementById('trade-screenshot-input');
   const dropZone = document.getElementById('screenshot-drop-zone');
   const status = document.getElementById('screenshot-file-status');
-  const preview = document.getElementById('screenshot-upload-preview');
-  const removeInput = document.getElementById('remove-screenshot-input');
-  const removeButton = document.getElementById('remove-screenshot-button');
+  const previewList = document.getElementById('screenshot-preview-list');
+  const removedInputs = document.getElementById('removed-screenshot-inputs');
+  const existingCards = Array.from(previewList.querySelectorAll('[data-existing-screenshot]'));
   const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
   const maxBytes = 3 * 1024 * 1024;
-  const existingPreviewSrc = preview.dataset.existingSrc || '';
-  let previewUrl = null;
+  const maxCount = 6;
+  const removedExisting = new Set();
+  let selectedFiles = [];
+  let previewUrls = [];
   let dragDepth = 0;
 
   function formatSize(bytes) {
@@ -223,38 +244,21 @@
     dropZone.classList.add('has-error');
   }
 
-  function showFile(file) {
-    removeInput.value = '0';
-    status.textContent = `已选择：${file.name || '粘贴的截图'}（${formatSize(file.size)}）`;
+  function updateStatus() {
+    const keptCount = existingCards.length - removedExisting.size;
+    const totalCount = keptCount + selectedFiles.length;
+    status.textContent = totalCount
+      ? `将保存 ${totalCount} 张截图（原有 ${keptCount} 张，新增 ${selectedFiles.length} 张）`
+      : '尚未选择截图';
     status.classList.remove('is-error');
     dropZone.classList.remove('has-error');
-    dropZone.classList.add('has-file');
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = URL.createObjectURL(file);
-    preview.src = previewUrl;
-    preview.hidden = false;
-    removeButton.textContent = '移除所选截图';
-    removeButton.hidden = false;
+    dropZone.classList.toggle('has-file', totalCount > 0);
   }
 
-  function clearNewFile() {
-    input.value = '';
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = null;
-    dropZone.classList.remove('has-file', 'has-error');
-    status.classList.remove('is-error');
-    if (existingPreviewSrc && removeInput.value !== '1') {
-      preview.src = existingPreviewSrc;
-      preview.hidden = false;
-      status.textContent = '已有截图；不选择新图则保留原图';
-      removeButton.textContent = '删除原截图';
-      removeButton.hidden = false;
-      return;
-    }
-    preview.removeAttribute('src');
-    preview.hidden = true;
-    status.textContent = '尚未选择截图';
-    removeButton.hidden = true;
+  function syncInputFiles() {
+    const transfer = new DataTransfer();
+    selectedFiles.forEach((file) => transfer.items.add(file));
+    input.files = transfer.files;
   }
 
   function acceptFile(file) {
@@ -269,14 +273,54 @@
     return true;
   }
 
-  function placeFile(file) {
-    if (!acceptFile(file)) return;
-    const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
-    const namedFile = file.name ? file : new File([file], `pasted-screenshot.${extension}`, { type: file.type });
-    const transfer = new DataTransfer();
-    transfer.items.add(namedFile);
-    input.files = transfer.files;
-    showFile(namedFile);
+  function renderPreviews() {
+    previewUrls.forEach((url) => URL.revokeObjectURL(url));
+    previewUrls = [];
+    previewList.querySelectorAll('[data-new-screenshot]').forEach((card) => card.remove());
+    selectedFiles.forEach((file, index) => {
+      const card = document.createElement('figure');
+      card.className = 'screenshot-preview-card';
+      card.dataset.newScreenshot = String(index);
+      const image = document.createElement('img');
+      const url = URL.createObjectURL(file);
+      previewUrls.push(url);
+      image.src = url;
+      image.alt = `新增交易截图 ${index + 1}`;
+      const caption = document.createElement('figcaption');
+      const name = document.createElement('span');
+      name.textContent = `新增 ${index + 1} · ${formatSize(file.size)}`;
+      const removeButton = document.createElement('button');
+      removeButton.className = 'screenshot-remove-button';
+      removeButton.type = 'button';
+      removeButton.textContent = '移除';
+      removeButton.addEventListener('click', () => {
+        selectedFiles.splice(index, 1);
+        syncInputFiles();
+        renderPreviews();
+      });
+      caption.append(name, removeButton);
+      card.append(image, caption);
+      previewList.append(card);
+    });
+    previewList.hidden = existingCards.length === 0 && selectedFiles.length === 0;
+    updateStatus();
+  }
+
+  function addFiles(files) {
+    const validFiles = [];
+    files.forEach((file) => {
+      if (!acceptFile(file)) return;
+      const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
+      validFiles.push(file.name ? file : new File([file], `pasted-screenshot-${Date.now()}.${extension}`, { type: file.type }));
+    });
+    const keptExisting = existingCards.length - removedExisting.size;
+    if (keptExisting + selectedFiles.length + validFiles.length > maxCount) {
+      showError(`每笔交易最多保存 ${maxCount} 张截图`);
+      return;
+    }
+    selectedFiles = selectedFiles.concat(validFiles);
+    syncInputFiles();
+    renderPreviews();
   }
 
   dropZone.addEventListener('click', (event) => {
@@ -289,34 +333,31 @@
     }
   });
   input.addEventListener('change', () => {
-    const file = input.files[0];
-    if (!file) return;
-    if (!acceptFile(file)) {
-      input.value = '';
-      return;
-    }
-    showFile(file);
+    const files = Array.from(input.files);
+    if (files.length) addFiles(files);
   });
 
-  removeButton.addEventListener('click', () => {
-    if (input.files.length) {
-      clearNewFile();
-      return;
-    }
-    if (!existingPreviewSrc) return;
-    if (removeInput.value === '1') {
-      removeInput.value = '0';
-      preview.src = existingPreviewSrc;
-      preview.hidden = false;
-      status.textContent = '已有截图；不选择新图则保留原图';
-      removeButton.textContent = '删除原截图';
-      return;
-    }
-    removeInput.value = '1';
-    preview.removeAttribute('src');
-    preview.hidden = true;
-    status.textContent = '原截图将在保存后删除';
-    removeButton.textContent = '撤销删除';
+  previewList.querySelectorAll('[data-remove-screenshot]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.removeScreenshot;
+      const card = button.closest('[data-existing-screenshot]');
+      if (removedExisting.has(id)) {
+        removedExisting.delete(id);
+        removedInputs.querySelector(`[value="${id}"]`)?.remove();
+        card.classList.remove('is-removed');
+        button.textContent = '删除';
+      } else {
+        removedExisting.add(id);
+        const hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = 'remove_screenshot_ids';
+        hidden.value = id;
+        removedInputs.append(hidden);
+        card.classList.add('is-removed');
+        button.textContent = '撤销删除';
+      }
+      updateStatus();
+    });
   });
 
   ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((eventName) => {
@@ -339,22 +380,23 @@
   dropZone.addEventListener('drop', (event) => {
     dragDepth = 0;
     dropZone.classList.remove('is-dragging');
-    const file = Array.from(event.dataTransfer.files).find((item) => item.type.startsWith('image/'));
-    if (file) placeFile(file);
-    else showError('请拖入一张图片');
+    const files = Array.from(event.dataTransfer.files).filter((item) => item.type.startsWith('image/'));
+    if (files.length) addFiles(files);
+    else showError('请拖入图片');
   });
 
   document.addEventListener('paste', (event) => {
-    const file = Array.from(event.clipboardData?.files || []).find((item) => item.type.startsWith('image/'));
-    if (!file) return;
+    const files = Array.from(event.clipboardData?.files || []).filter((item) => item.type.startsWith('image/'));
+    if (!files.length) return;
     event.preventDefault();
-    placeFile(file);
+    addFiles(files);
     dropZone.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
   window.addEventListener('beforeunload', () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrls.forEach((url) => URL.revokeObjectURL(url));
   });
+  updateStatus();
 })();
 </script>
 {% endblock %}
