@@ -1,6 +1,7 @@
 import io
 import os
 import sqlite3
+from datetime import datetime
 
 import pytest
 
@@ -307,6 +308,34 @@ def test_latest_journals_show_two_before_scrolling(client):
     assert "cards[0].getBoundingClientRect().height" in page
     assert "cards[1].getBoundingClientRect().height" in page
     assert "list.classList.add('is-scrollable')" in page
+
+
+def test_latest_journals_are_ordered_by_publish_time_not_trade_time(client, app):
+    register(client)
+    add_trade(
+        client,
+        symbol="XAUUSD",
+        entry_price="4100",
+        exit_price="4101",
+        notes="先发布但交易时间较新",
+    )
+    add_trade(
+        client,
+        symbol="BTCUSD",
+        entry_price="90000",
+        exit_price="90100",
+        notes="后发布但交易时间较旧",
+    )
+    with app.app_context():
+        trades = db.session.query(Trade).order_by(Trade.id).all()
+        trades[0].open_time = datetime(2026, 12, 2, 12, 0)
+        trades[0].created_at = datetime(2026, 12, 2, 8, 0)
+        trades[1].open_time = datetime(2026, 11, 1, 12, 0)
+        trades[1].created_at = datetime(2026, 12, 2, 9, 0)
+        db.session.commit()
+
+    page = client.get("/").get_data(as_text=True)
+    assert page.index("后发布但交易时间较旧") < page.index("先发布但交易时间较新")
 
 
 def test_csv_import_is_owned_by_current_user(client, app):

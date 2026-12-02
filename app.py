@@ -214,7 +214,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             select(Trade)
             .join(User)
             .where(User.is_admin.is_(False))
-            .order_by(Trade.open_time.desc())
+            .order_by(Trade.created_at.desc(), Trade.id.desc())
             .limit(20)
         ).all()
         return render_template(
