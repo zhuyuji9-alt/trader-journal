@@ -15,12 +15,36 @@
 
 <section class="detail-grid">
   <article class="detail-card"><span>开仓时间</span><strong>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</strong></article>
-  <article class="detail-card"><span>平仓时间</span><strong>{{ trade.close_time.strftime('%Y-%m-%d %H:%M') if trade.close_time else '持仓中' }}</strong></article>
+  <article class="detail-card"><span>平仓时间</span><strong>{{ trade.close_time.strftime('%Y-%m-%d %H:%M') if trade.close_time else ('已全部减仓' if trade.partial_closes and trade.remaining_volume == 0 else '持仓中') }}</strong></article>
   <article class="detail-card"><span>手数</span><strong>{{ trade.volume|decimal2 }}</strong></article>
   <article class="detail-card"><span>入场 → 出场</span><strong>{{ trade.entry_price|decimal2 if trade.entry_price is not none else '—' }} → {{ trade.exit_price|decimal2 if trade.exit_price is not none else '—' }}</strong></article>
   <article class="detail-card"><span>交易盈亏</span><strong>{{ trade.profit|money }}</strong></article>
   <article class="detail-card"><span>手续费 / 库存费</span><strong>{{ trade.commission|money }} / {{ trade.swap|money }}</strong></article>
 </section>
+
+{% if trade.partial_closes %}
+<section class="partial-close-detail">
+  <div class="section-heading compact">
+    <div><p class="eyebrow">PARTIAL CLOSES</p><h2>减仓记录</h2></div>
+    <span>系统已计入上方总盈利</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>次数</th><th>减仓时间</th><th>减仓手数</th><th>减仓价格</th></tr></thead>
+      <tbody>
+        {% for close in trade.partial_closes %}
+        <tr>
+          <td>第 {{ loop.index }} 次</td>
+          <td>{{ close.close_time.strftime('%Y-%m-%d %H:%M') if close.close_time else '—' }}</td>
+          <td>{{ close.volume|decimal2 }}</td>
+          <td>{{ close.price|decimal2 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 <section class="journal-card">
   <p class="eyebrow">REVIEW & LESSONS</p>

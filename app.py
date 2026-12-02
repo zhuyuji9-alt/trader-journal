@@ -6,7 +6,7 @@ import io
 import os
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 from pathlib import Path
@@ -135,12 +135,52 @@ class Trade(db.Model):
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
     user: Mapped[User] = relationship(back_populates="trades")
+    partial_closes: Mapped[list["TradePartialClose"]] = relationship(
+        back_populates="trade",
+        cascade="all, delete-orphan",
+        order_by="TradePartialClose.sequence",
+    )
 
     @property
     def net_profit(self) -> Decimal:
         return (self.profit or Decimal("0")) + (self.commission or Decimal("0")) + (
             self.swap or Decimal("0")
         )
+
+    @property
+    def closed_volume(self) -> Decimal:
+        return sum(
+            (partial_close.volume for partial_close in self.partial_closes),
+            Decimal("0"),
+        )
+
+    @property
+    def remaining_volume(self) -> Decimal:
+        return max((self.volume or Decimal("0")) - self.closed_volume, Decimal("0"))
+
+
+class TradePartialClose(db.Model):
+    __tablename__ = "trade_partial_close"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trade_id: Mapped[int] = mapped_column(
+        ForeignKey("trade.id"), nullable=False, index=True
+    )
+    sequence: Mapped[int] = mapped_column(default=0, nullable=False)
+    close_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    volume: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(24, 8), nullable=False)
+    trade: Mapped[Trade] = relationship(back_populates="partial_closes")
+
+    @property
+    def profit(self) -> Decimal:
+        return _calculate_close_leg_profit(
+            symbol=self.trade.symbol,
+            side=self.trade.side,
+            entry_price=self.trade.entry_price,
+            close_price=self.price,
+            volume=self.volume,
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _database_url() -> str:
@@ -181,6 +221,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.context_processor
     def inject_template_values():
+        local_now = datetime.now(timezone(timedelta(hours=8)))
         return {
             "csrf_token": session.get("csrf_token", ""),
             "current_user": g.get("user"),
@@ -189,6 +230,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 symbol: str(size) for symbol, size in SYMBOL_CONTRACT_SIZES.items()
             },
             "jpy_quoted_symbols": sorted(JPY_QUOTED_SYMBOLS),
+            "local_today": local_now.strftime("%Y-%m-%d"),
+            "local_time": local_now.strftime("%H:%M"),
         }
 
     @app.template_filter("money")
@@ -332,11 +375,15 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "trade_form.html",
                     trade=None,
                     journal=_journal_values(form=request.form),
+                    partial_closes=_partial_close_values(form=request.form),
                 ), 400
             flash("交易和复盘日志已保存。", "success")
             return redirect(url_for("dashboard"))
         return render_template(
-            "trade_form.html", trade=None, journal=_journal_values()
+            "trade_form.html",
+            trade=None,
+            journal=_journal_values(),
+            partial_closes=[],
         )
 
     @app.get("/trades/<int:trade_id>")
@@ -361,6 +408,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "trade_form.html",
                     trade=trade,
                     journal=_journal_values(form=request.form),
+                    partial_closes=_partial_close_values(form=request.form),
                 ), 400
             flash("交易和复盘日志已更新。", "success")
             return redirect(url_for("dashboard"))
@@ -368,6 +416,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "trade_form.html",
             trade=trade,
             journal=_journal_values(notes=trade.notes),
+            partial_closes=_partial_close_values(trade=trade),
         )
 
     @app.post("/trades/<int:trade_id>/delete")
@@ -583,27 +632,64 @@ def _populate_trade(trade: Trade, form, screenshot) -> None:
     symbol = form.get("symbol", "").strip().upper()
     if not symbol:
         raise ValueError("交易品种不能为空。")
-    trade.symbol = symbol[:32]
-    trade.side = _normalize_side(form.get("side", ""))
-    trade.open_time = _parse_datetime(form.get("open_time", ""), required=True)
-    trade.close_time = _parse_datetime(form.get("close_time", ""), required=False)
-    trade.volume = _parse_decimal(form.get("volume", "0"), "手数")
-    trade.entry_price = _parse_optional_decimal(form.get("entry_price", ""), "入场价")
-    trade.exit_price = _parse_optional_decimal(form.get("exit_price", ""), "出场价")
+    symbol = symbol[:32]
+    side = _normalize_side(form.get("side", ""))
+    open_time = _parse_trade_open_time(form)
+    close_time = _parse_datetime(form.get("close_time", ""), required=False)
+    volume = _parse_decimal(form.get("volume", "0"), "手数")
+    entry_price = _parse_optional_decimal(form.get("entry_price", ""), "入场价")
+    exit_price = _parse_optional_decimal(form.get("exit_price", ""), "出场价")
+    partial_close_values = (
+        [] if imported_trade else _parse_partial_closes(form, total_volume=volume)
+    )
+    if not close_time and partial_close_values:
+        fully_closed = sum(
+            (value["volume"] for value in partial_close_values), Decimal("0")
+        ) == volume
+        recorded_close_times = [
+            value["close_time"]
+            for value in partial_close_values
+            if value["close_time"] is not None
+        ]
+        if fully_closed and recorded_close_times:
+            close_time = max(recorded_close_times)
+
     if imported_trade:
-        trade.profit = _parse_decimal(form.get("profit", str(trade.profit or 0)), "交易盈亏")
-    else:
-        trade.profit = _calculate_manual_profit(
-            symbol=trade.symbol,
-            side=trade.side,
-            volume=trade.volume,
-            entry_price=trade.entry_price,
-            exit_price=trade.exit_price,
+        profit = _parse_decimal(
+            form.get("profit", str(trade.profit or 0)), "交易盈亏"
         )
+    else:
+        profit = _calculate_manual_profit(
+            symbol=symbol,
+            side=side,
+            volume=volume,
+            entry_price=entry_price,
+            exit_price=exit_price,
+            partial_closes=partial_close_values,
+        )
+
+    trade.symbol = symbol
+    trade.side = side
+    trade.open_time = open_time
+    trade.close_time = close_time
+    trade.volume = volume
+    trade.entry_price = entry_price
+    trade.exit_price = exit_price
+    trade.profit = profit
     trade.commission = _parse_decimal(form.get("commission", "0"), "手续费")
     trade.swap = _parse_decimal(form.get("swap", "0"), "库存费")
     trade.notes = _compose_journal(form)
     trade.source = trade.source or "manual"
+    if not imported_trade:
+        trade.partial_closes = [
+            TradePartialClose(
+                sequence=index,
+                volume=value["volume"],
+                price=value["price"],
+                close_time=value["close_time"],
+            )
+            for index, value in enumerate(partial_close_values, start=1)
+        ]
 
     if screenshot and screenshot.filename:
         data = screenshot.read(MAX_SCREENSHOT_BYTES + 1)
@@ -627,17 +713,128 @@ def _calculate_manual_profit(
     volume: Decimal,
     entry_price: Decimal | None,
     exit_price: Decimal | None,
+    partial_closes: list[dict] | None = None,
 ) -> Decimal:
-    if entry_price is None or exit_price is None:
+    if entry_price is None:
         return Decimal("0.00")
+
+    partial_closes = partial_closes or []
+    closed_volume = sum(
+        (partial_close["volume"] for partial_close in partial_closes), Decimal("0")
+    )
+    profit = sum(
+        (
+            _calculate_close_leg_profit(
+                symbol=symbol,
+                side=side,
+                entry_price=entry_price,
+                close_price=partial_close["price"],
+                volume=partial_close["volume"],
+            )
+            for partial_close in partial_closes
+        ),
+        Decimal("0"),
+    )
+    remaining_volume = volume - closed_volume
+    if exit_price is not None and remaining_volume > 0:
+        profit += _calculate_close_leg_profit(
+            symbol=symbol,
+            side=side,
+            entry_price=entry_price,
+            close_price=exit_price,
+            volume=remaining_volume,
+        )
+    return profit.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _calculate_close_leg_profit(
+    *,
+    symbol: str,
+    side: str,
+    entry_price: Decimal | None,
+    close_price: Decimal,
+    volume: Decimal,
+) -> Decimal:
+    if entry_price is None:
+        return Decimal("0")
     contract_size = SYMBOL_CONTRACT_SIZES.get(symbol, Decimal("1"))
     direction = Decimal("1") if side == "BUY" else Decimal("-1")
-    profit = (exit_price - entry_price) * contract_size * volume * direction
+    profit = (close_price - entry_price) * contract_size * volume * direction
     if symbol in JPY_QUOTED_SYMBOLS:
-        if exit_price == 0:
+        if close_price == 0:
             raise ValueError("日元品种的出场价不能为 0。")
-        profit /= exit_price
-    return profit.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        profit /= close_price
+    return profit
+
+
+def _parse_trade_open_time(form) -> datetime:
+    clock_value = (form.get("open_time_clock", "") or "").strip()
+    if not clock_value:
+        return _parse_datetime(form.get("open_time", ""), required=True)
+    date_value = (form.get("open_date", "") or "").strip()
+    if not date_value:
+        date_value = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+    return _parse_datetime(f"{date_value}T{clock_value}", required=True)
+
+
+def _parse_partial_closes(form, *, total_volume: Decimal) -> list[dict]:
+    volumes = form.getlist("partial_close_volume")
+    prices = form.getlist("partial_close_price")
+    times = form.getlist("partial_close_time")
+    values = []
+    row_count = max(len(volumes), len(prices), len(times), 0)
+    for index in range(row_count):
+        raw_volume = volumes[index] if index < len(volumes) else ""
+        raw_price = prices[index] if index < len(prices) else ""
+        raw_time = times[index] if index < len(times) else ""
+        if not any((raw_volume.strip(), raw_price.strip(), raw_time.strip())):
+            continue
+        if not raw_volume.strip() or not raw_price.strip():
+            raise ValueError(f"第 {index + 1} 次减仓需要填写减仓手数和减仓价格。")
+        close_volume = _parse_decimal(raw_volume, f"第 {index + 1} 次减仓手数")
+        close_price = _parse_decimal(raw_price, f"第 {index + 1} 次减仓价格")
+        if close_volume <= 0:
+            raise ValueError(f"第 {index + 1} 次减仓手数必须大于 0。")
+        if close_price <= 0:
+            raise ValueError(f"第 {index + 1} 次减仓价格必须大于 0。")
+        values.append(
+            {
+                "volume": close_volume,
+                "price": close_price,
+                "close_time": _parse_datetime(raw_time, required=False),
+            }
+        )
+    closed_volume = sum((value["volume"] for value in values), Decimal("0"))
+    if closed_volume > total_volume:
+        raise ValueError("全部减仓手数之和不能超过开仓总手数。")
+    return values
+
+
+def _partial_close_values(*, trade: Trade | None = None, form=None) -> list[dict]:
+    if form is not None:
+        volumes = form.getlist("partial_close_volume")
+        prices = form.getlist("partial_close_price")
+        times = form.getlist("partial_close_time")
+        return [
+            {
+                "volume": volumes[index] if index < len(volumes) else "",
+                "price": prices[index] if index < len(prices) else "",
+                "close_time": times[index] if index < len(times) else "",
+            }
+            for index in range(max(len(volumes), len(prices), len(times), 0))
+        ]
+    if trade is None:
+        return []
+    return [
+        {
+            "volume": partial_close.volume,
+            "price": partial_close.price,
+            "close_time": partial_close.close_time.strftime("%Y-%m-%dT%H:%M")
+            if partial_close.close_time
+            else "",
+        }
+        for partial_close in trade.partial_closes
+    ]
 
 
 def _compose_journal(form) -> str:

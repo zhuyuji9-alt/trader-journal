@@ -29,7 +29,7 @@
   <article class="trade-card">
     <div class="trade-main">
       <div class="trade-symbol"><strong>{{ trade.symbol }}</strong><span class="badge {{ trade.side|lower }}">{{ trade.side }}</span></div>
-      <div class="trade-meta"><span>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</span><span>{{ trade.volume|decimal2 }} 手</span>{% if trade.entry_price is not none %}<span>{{ trade.entry_price|decimal2 }} → {{ trade.exit_price|decimal2 if trade.exit_price is not none else '持仓中' }}</span>{% endif %}</div>
+      <div class="trade-meta"><span>{{ trade.open_time.strftime('%Y-%m-%d %H:%M') }}</span><span>{{ trade.volume|decimal2 }} 手</span>{% if trade.entry_price is not none %}<span>{{ trade.entry_price|decimal2 }} → {{ trade.exit_price|decimal2 if trade.exit_price is not none else ('已全部减仓' if trade.partial_closes and trade.remaining_volume == 0 else '持仓中') }}</span>{% endif %}</div>
       {% if trade.notes %}<p class="journal-preview">{{ trade.notes|truncate(180) }}</p>{% endif %}
     </div>
     <div class="trade-result">

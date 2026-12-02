@@ -4,7 +4,7 @@
 <section class="form-card wide">
   <p class="eyebrow">TRADE ENTRY & JOURNAL</p>
   <h1>{{ '编辑交易与日志' if trade else '记录一笔交易' }}</h1>
-  <p>手动记录会根据品种、方向、手数和开平仓价自动计算交易盈亏；CSV 导入的记录保留原始盈亏。</p>
+  <p>手动记录会按每次减仓和剩余仓位分别计算，再汇总整笔交易盈利；CSV 导入的记录保留原始盈亏。</p>
   {% set imported_trade = trade and trade.source == 'mt5_csv' %}
   <form method="post" enctype="multipart/form-data" class="grid-form" id="trade-form" data-imported="{{ 'true' if imported_trade else 'false' }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -18,11 +18,51 @@
       </select>
     </label>
     <label>方向<select name="side"><option value="BUY" {{ 'selected' if not trade or trade.side == 'BUY' }}>BUY / 做多</option><option value="SELL" {{ 'selected' if trade and trade.side == 'SELL' }}>SELL / 做空</option></select></label>
-    <label>开仓时间<input type="datetime-local" name="open_time" required value="{{ trade.open_time.strftime('%Y-%m-%dT%H:%M') if trade else request.form.get('open_time', '') }}"></label>
+    {% set open_date_value = request.form.get('open_date', trade.open_time.strftime('%Y-%m-%d') if trade else local_today) %}
+    {% set open_clock_value = request.form.get('open_time_clock', trade.open_time.strftime('%H:%M') if trade else local_time) %}
+    <div class="form-field">
+      <label for="open-time-clock">开仓时间（默认当天）</label>
+      <input id="open-time-clock" type="time" name="open_time_clock" required value="{{ open_clock_value }}">
+      <small>当前日期：<span id="open-date-label">{{ open_date_value }}</span></small>
+      <details class="date-override">
+        <summary>不是当天？更改日期</summary>
+        <label for="open-date">开仓日期<input id="open-date" type="date" name="open_date" required value="{{ open_date_value }}"></label>
+      </details>
+    </div>
     <label>平仓时间<input type="datetime-local" name="close_time" value="{{ trade.close_time.strftime('%Y-%m-%dT%H:%M') if trade and trade.close_time else request.form.get('close_time', '') }}"></label>
     <label>手数<input type="number" step="0.0001" name="volume" value="{{ trade.volume if trade else request.form.get('volume', '0.01') }}"></label>
     <label>入场价<input type="number" step="any" name="entry_price" value="{{ trade.entry_price if trade and trade.entry_price is not none else request.form.get('entry_price', '') }}"></label>
-    <label>出场价<input type="number" step="any" name="exit_price" value="{{ trade.exit_price if trade and trade.exit_price is not none else request.form.get('exit_price', '') }}"></label>
+    <label>剩余仓位最终出场价<input type="number" step="any" name="exit_price" value="{{ trade.exit_price if trade and trade.exit_price is not none else request.form.get('exit_price', '') }}"><small>没有剩余仓位或仍在持仓时可以留空。</small></label>
+    {% if not imported_trade %}
+    <div class="full form-section-heading partial-close-heading"><strong>分批减仓</strong><small>每减仓一次就添加一行，可添加多次。</small></div>
+    <div class="full partial-close-editor">
+      <div id="partial-close-list" class="partial-close-list">
+        {% for close in partial_closes %}
+        <div class="partial-close-row">
+          <span class="partial-close-number">第 <b>{{ loop.index }}</b> 次</span>
+          <label>减仓手数<input type="number" step="0.0001" min="0.0001" name="partial_close_volume" required value="{{ close.volume }}"></label>
+          <label>减仓价格<input type="number" step="any" min="0" name="partial_close_price" required value="{{ close.price }}"></label>
+          <label>减仓时间（选填）<input type="datetime-local" name="partial_close_time" value="{{ close.close_time }}"></label>
+          <button class="partial-close-remove" type="button">删除</button>
+        </div>
+        {% endfor %}
+      </div>
+      <button class="secondary-button partial-close-add" id="add-partial-close" type="button">＋ 添加一次减仓</button>
+      <div class="partial-close-summary">
+        <span>已减仓 <strong id="closed-volume-preview">0.00</strong> 手</span>
+        <span>剩余 <strong id="remaining-volume-preview">0.00</strong> 手</span>
+      </div>
+    </div>
+    <template id="partial-close-template">
+      <div class="partial-close-row">
+        <span class="partial-close-number">第 <b></b> 次</span>
+        <label>减仓手数<input type="number" step="0.0001" min="0.0001" name="partial_close_volume" required></label>
+        <label>减仓价格<input type="number" step="any" min="0" name="partial_close_price" required></label>
+        <label>减仓时间（选填）<input type="datetime-local" name="partial_close_time"></label>
+        <button class="partial-close-remove" type="button">删除</button>
+      </div>
+    </template>
+    {% endif %}
     {% if imported_trade %}
     <label>交易盈亏（导入值）<input type="number" step="0.01" name="profit" required value="{{ trade.profit|decimal2 }}"><small>CSV 导入记录不自动重算。</small></label>
     {% else %}
@@ -65,28 +105,81 @@
 (() => {
   const form = document.getElementById('trade-form');
   const output = document.getElementById('profit-preview');
+  const hint = document.getElementById('profit-hint');
+  const list = document.getElementById('partial-close-list');
+  const template = document.getElementById('partial-close-template');
+  const addButton = document.getElementById('add-partial-close');
+  const closedOutput = document.getElementById('closed-volume-preview');
+  const remainingOutput = document.getElementById('remaining-volume-preview');
   const contractSizes = {{ symbol_contract_sizes|tojson }};
   const jpyQuoted = new Set({{ jpy_quoted_symbols|tojson }});
   const number = (name) => Number.parseFloat(form.elements[name].value);
+
+  function legProfit(symbol, side, entry, close, volume, contractSize) {
+    let result = (close - entry) * contractSize * volume * (side === 'SELL' ? -1 : 1);
+    if (jpyQuoted.has(symbol)) result = close === 0 ? 0 : result / close;
+    return result;
+  }
+
+  function renumberRows() {
+    list.querySelectorAll('.partial-close-row').forEach((row, index) => {
+      row.querySelector('.partial-close-number b').textContent = index + 1;
+    });
+  }
+
+  function wireRow(row) {
+    row.querySelectorAll('input').forEach((input) => input.addEventListener('input', updateProfit));
+    row.querySelector('.partial-close-remove').addEventListener('click', () => {
+      row.remove();
+      renumberRows();
+      updateProfit();
+    });
+  }
 
   function updateProfit() {
     const symbol = form.elements.symbol.value;
     const side = form.elements.side.value;
     const volume = number('volume');
     const entry = number('entry_price');
-    const exit = number('exit_price');
     const contractSize = Number(contractSizes[symbol] || 1);
-    if (![volume, entry, exit, contractSize].every(Number.isFinite)) {
+    if (![volume, entry, contractSize].every(Number.isFinite)) {
       output.value = '0.00';
+      closedOutput.textContent = '0.00';
+      remainingOutput.textContent = Number.isFinite(volume) ? volume.toFixed(2) : '0.00';
       return;
     }
-    let profit = (exit - entry) * contractSize * volume * (side === 'SELL' ? -1 : 1);
-    if (jpyQuoted.has(symbol)) {
-      profit = exit === 0 ? 0 : profit / exit;
+    let profit = 0;
+    let closedVolume = 0;
+    list.querySelectorAll('.partial-close-row').forEach((row) => {
+      const closeVolume = Number.parseFloat(row.querySelector('[name="partial_close_volume"]').value);
+      const closePrice = Number.parseFloat(row.querySelector('[name="partial_close_price"]').value);
+      if (!Number.isFinite(closeVolume) || !Number.isFinite(closePrice)) return;
+      closedVolume += closeVolume;
+      profit += legProfit(symbol, side, entry, closePrice, closeVolume, contractSize);
+    });
+    const remaining = Math.max(0, volume - closedVolume);
+    const exit = number('exit_price');
+    if (Number.isFinite(exit) && remaining > 0) {
+      profit += legProfit(symbol, side, entry, exit, remaining, contractSize);
     }
     output.value = profit.toFixed(2);
+    closedOutput.textContent = closedVolume.toFixed(2);
+    remainingOutput.textContent = remaining.toFixed(2);
+    hint.textContent = closedVolume > volume
+      ? '减仓手数之和超过开仓总手数，请调整。'
+      : '这是各次减仓与剩余仓位平仓盈利的合计；手续费和库存费另计。';
+    hint.classList.toggle('negative', closedVolume > volume);
   }
 
+  list.querySelectorAll('.partial-close-row').forEach(wireRow);
+  addButton.addEventListener('click', () => {
+    const row = template.content.firstElementChild.cloneNode(true);
+    list.appendChild(row);
+    wireRow(row);
+    renumberRows();
+    row.querySelector('[name="partial_close_volume"]').focus();
+    updateProfit();
+  });
   ['symbol', 'side', 'volume', 'entry_price', 'exit_price'].forEach((name) => {
     form.elements[name].addEventListener('input', updateProfit);
     form.elements[name].addEventListener('change', updateProfit);
@@ -95,6 +188,15 @@
 })();
 </script>
 {% endif %}
+<script>
+(() => {
+  const openDate = document.getElementById('open-date');
+  const openDateLabel = document.getElementById('open-date-label');
+  openDate.addEventListener('input', () => {
+    openDateLabel.textContent = openDate.value;
+  });
+})();
+</script>
 <script>
 (() => {
   const input = document.getElementById('trade-screenshot-input');

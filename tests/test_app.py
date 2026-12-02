@@ -225,6 +225,73 @@ def test_manual_trade_profit_is_calculated_server_side(client, app):
         assert trade.source == "manual"
 
 
+def test_multiple_partial_closes_are_added_to_total_profit(client, app):
+    register(client)
+    form_page = client.get("/trades/new").get_data(as_text=True)
+    assert 'name="open_time_clock"' in form_page
+    assert "默认当天" in form_page
+    assert "添加一次减仓" in form_page
+
+    response = client.post(
+        "/trades/new",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": "XAUUSD",
+            "side": "BUY",
+            "open_date": "2026-12-02",
+            "open_time_clock": "09:15",
+            "volume": "0.10",
+            "entry_price": "3600",
+            "exit_price": "",
+            "partial_close_volume": ["0.08", "0.02"],
+            "partial_close_price": ["3602", "3605"],
+            "partial_close_time": ["2026-12-02T09:30", "2026-12-02T09:45"],
+            "commission": "0",
+            "swap": "0",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+
+    with app.app_context():
+        trade = db.session.query(Trade).filter_by(symbol="XAUUSD").one()
+        trade_id = trade.id
+        assert str(trade.profit) == "26.00"
+        assert str(trade.closed_volume) == "0.1000"
+        assert str(trade.remaining_volume) == "0.0000"
+        assert trade.open_time.strftime("%Y-%m-%d %H:%M") == "2026-12-02 09:15"
+        assert trade.close_time.strftime("%Y-%m-%d %H:%M") == "2026-12-02 09:45"
+        assert len(trade.partial_closes) == 2
+
+    detail = client.get(f"/trades/{trade_id}").get_data(as_text=True)
+    assert "减仓记录" in detail
+    assert "系统已计入上方总盈利" in detail
+    assert "3602.00" in detail
+    assert "3605.00" in detail
+
+
+def test_partial_close_volume_cannot_exceed_open_volume(client):
+    register(client)
+    response = client.post(
+        "/trades/new",
+        data={
+            "csrf_token": csrf(client),
+            "symbol": "XAUUSD",
+            "side": "BUY",
+            "open_time": "2026-12-02T09:15",
+            "volume": "0.10",
+            "entry_price": "3600",
+            "partial_close_volume": ["0.08", "0.03"],
+            "partial_close_price": ["3602", "3605"],
+            "commission": "0",
+            "swap": "0",
+        },
+        follow_redirects=True,
+    )
+    assert response.status_code == 400
+    assert "全部减仓手数之和不能超过开仓总手数" in response.get_data(as_text=True)
+
+
 def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
     register(client)
     add_trade(client)
