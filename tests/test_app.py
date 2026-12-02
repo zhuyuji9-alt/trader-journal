@@ -78,6 +78,7 @@ def test_feedback_page_links_to_owner_email(client):
 
     home = client.get("/").get_data(as_text=True)
     assert 'href="/feedback"' in home
+    assert 'href="/static/favicon.png"' in home
 
 
 def add_trade(
