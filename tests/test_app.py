@@ -362,6 +362,10 @@ def test_screenshot_opens_in_same_page_zoom_viewer(client, app):
     assert "放大后按住图片拖动" in detail
     assert "stage.addEventListener('pointerdown'" in detail
     assert "stage.scrollLeft = dragStartScrollLeft" in detail
+    assert "const fitToWindow = () =>" in detail
+    assert "viewport.height / viewerImage.naturalHeight" in detail
+    assert "const minimumZoom = 0.05" in detail
+    assert "resetButton.addEventListener('click', fitToWindow)" in detail
     assert 'target="_blank"' not in detail
 
 

@@ -115,34 +115,62 @@
   let dragStartY = 0;
   let dragStartScrollLeft = 0;
   let dragStartScrollTop = 0;
+  const minimumZoom = 0.05;
+  const maximumZoom = 3;
+
+  const stageViewport = () => {
+    const styles = window.getComputedStyle(stage);
+    return {
+      width: Math.max(1, stage.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight)),
+      height: Math.max(1, stage.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom)),
+    };
+  };
 
   const setZoom = (nextZoom) => {
-    zoom = Math.min(3, Math.max(0.5, Math.round(nextZoom * 10) / 10));
-    canvas.style.width = `${zoom * 100}%`;
+    if (!viewerImage.naturalWidth || !viewerImage.naturalHeight) return;
+    zoom = Math.min(maximumZoom, Math.max(minimumZoom, Math.round(nextZoom * 100) / 100));
+    canvas.style.width = `${Math.max(1, Math.round(viewerImage.naturalWidth * zoom))}px`;
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
-    zoomOutButton.disabled = zoom <= 0.5;
-    zoomInButton.disabled = zoom >= 3;
-    stage.classList.toggle('can-pan', zoom > 1);
-    if (zoom <= 1) {
+    zoomOutButton.disabled = zoom <= minimumZoom;
+    zoomInButton.disabled = zoom >= maximumZoom;
+    const viewport = stageViewport();
+    const canPan = viewerImage.naturalWidth * zoom > viewport.width + 1
+      || viewerImage.naturalHeight * zoom > viewport.height + 1;
+    stage.classList.toggle('can-pan', canPan);
+    if (!canPan) {
       stage.scrollLeft = 0;
       stage.scrollTop = 0;
     }
   };
 
+  const fitToWindow = () => {
+    if (!viewerImage.naturalWidth || !viewerImage.naturalHeight) return;
+    const viewport = stageViewport();
+    const fitZoom = Math.min(
+      1,
+      viewport.width / viewerImage.naturalWidth,
+      viewport.height / viewerImage.naturalHeight,
+    );
+    setZoom(Math.max(minimumZoom, fitZoom));
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+  };
+
   const showScreenshot = (index) => {
     currentIndex = (index + screenshots.length) % screenshots.length;
+    viewerImage.onload = fitToWindow;
     viewerImage.src = screenshots[currentIndex].src;
     viewerImage.alt = screenshots[currentIndex].alt;
     positionLabel.textContent = `${currentIndex + 1} / ${screenshots.length}`;
     previousButton.disabled = screenshots.length <= 1;
     nextButton.disabled = screenshots.length <= 1;
-    setZoom(1);
+    if (viewerImage.complete) requestAnimationFrame(fitToWindow);
   };
 
   const openViewer = (index = 0) => {
-    showScreenshot(index);
     viewer.showModal();
     document.body.classList.add('modal-open');
+    requestAnimationFrame(() => showScreenshot(index));
   };
 
   const closeViewer = () => viewer.close();
@@ -154,15 +182,15 @@
   closeButton.addEventListener('click', closeViewer);
   previousButton.addEventListener('click', () => showScreenshot(currentIndex - 1));
   nextButton.addEventListener('click', () => showScreenshot(currentIndex + 1));
-  zoomInButton.addEventListener('click', () => setZoom(zoom + 0.2));
-  zoomOutButton.addEventListener('click', () => setZoom(zoom - 0.2));
-  resetButton.addEventListener('click', () => setZoom(1));
+  zoomInButton.addEventListener('click', () => setZoom(zoom + 0.1));
+  zoomOutButton.addEventListener('click', () => setZoom(zoom - 0.1));
+  resetButton.addEventListener('click', fitToWindow);
   stage.addEventListener('wheel', (event) => {
     event.preventDefault();
     setZoom(zoom + (event.deltaY < 0 ? 0.1 : -0.1));
   }, { passive: false });
   stage.addEventListener('pointerdown', (event) => {
-    if (zoom <= 1 || event.button !== 0) return;
+    if (!stage.classList.contains('can-pan') || event.button !== 0) return;
     dragging = true;
     dragStartX = event.clientX;
     dragStartY = event.clientY;
@@ -191,11 +219,14 @@
   viewer.addEventListener('close', () => document.body.classList.remove('modal-open'));
   document.addEventListener('keydown', (event) => {
     if (!viewer.open) return;
-    if (event.key === '+' || event.key === '=') setZoom(zoom + 0.2);
-    if (event.key === '-') setZoom(zoom - 0.2);
-    if (event.key === '0') setZoom(1);
+    if (event.key === '+' || event.key === '=') setZoom(zoom + 0.1);
+    if (event.key === '-') setZoom(zoom - 0.1);
+    if (event.key === '0') fitToWindow();
     if (event.key === 'ArrowLeft') showScreenshot(currentIndex - 1);
     if (event.key === 'ArrowRight') showScreenshot(currentIndex + 1);
+  });
+  window.addEventListener('resize', () => {
+    if (viewer.open) fitToWindow();
   });
 })();
 </script>
